@@ -162,16 +162,13 @@ Caches:
 - Qlot dependencies: keyed by toolchain configuration and lock. The cache holds
   both `.qlot` and Qlot's shared cache, because installed systems link to
   sources outside the project.
-- tmux builds: exact keys from source/archive identities, build recipe, runner
-  image, architecture, compiler and dependency versions. Runtime libraries are
-  installed before a binary is restored.
-- Reuse checks provenance, binary hash, ELF architecture and the exact version.
-  A rejected cached artifact is rebuilt.
-- Only a build that passes its Lisp checks is saved.
+- tmux installations: provisioned and cached by
+  [`libtmux/setup-tmux`](https://github.com/libtmux/setup-tmux/tree/96c8f0d575eae62d1c3419ef919b69ecc43f3cac)
+  (`v0.1.0`), using checksummed prebuilt archives when available and OS-ABI-keyed
+  source builds otherwise.
+- Restored cache entries are validated against `build.json`, the binary SHA-256,
+  `tmux -V` and an isolated daemon smoke probe; invalid entries are reinstalled.
 - GitHub cache entries are immutable. Rebuilding a rejected exact hit cannot
   replace that entry.
-- A passing save step does not prove GitHub stored the cache. A second run of
-  the same revision must restore the exact entry and report `reused: true`
-  with no configure or make commands.
-- Workflow artifacts keep build provenance, logs and the isolated package
-  evidence.
+- Workflow artifacts keep the tmux `build.json` metadata and the isolated
+  package evidence.

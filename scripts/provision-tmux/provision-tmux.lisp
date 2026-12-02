@@ -8,13 +8,10 @@
 ;;; The manifest pins each release to a tmux commit and the SHA-256 of its
 ;;; GitHub source archive. The script downloads that archive with curl, builds
 ;;; it with the host toolchain (byacc, autoconf, automake, libevent and
-;;; ncurses, which the build-tmux action installs) and records provenance under
-;;; OUTPUT-DIR. --print-cache-key prints `key=VALUE` without downloading or
-;;; building. --reuse validates and keeps a matching earlier build. The
-;;; .github/actions/build-tmux action runs this script; tests and the options
-;;; catalog use the same manifest. This port keeps its own build recipe, byacc
-;;; included, because the shared libtmux/.github build-tmux action builds
-;;; release archives with bison and does not read this manifest.
+;;; ncurses) and records provenance under OUTPUT-DIR. --print-cache-key prints
+;;; `key=VALUE` without downloading or building. --reuse validates and keeps a
+;;; matching earlier build. CI uses libtmux/setup-tmux; this script remains
+;;; available for local builds from tools/tmux-sources.json.
 
 (unless (find-package "LIBTMUX.SCRIPTS")
   (load (merge-pathnames "../../tools/load.lisp" *load-truename*))
