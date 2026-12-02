@@ -49,10 +49,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-lisp
-      - uses: ./.github/actions/build-tmux
+      - uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         id: tmux
         with:
           version: ${{ matrix.tmux }}
+          add-to-path: false
       - name: Check owned tmux fixtures with FiveAM
         env:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
@@ -61,17 +62,10 @@ jobs:
         env:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
         run: /usr/bin/time -p mise run package-examples
-      - name: Save the tested tmux build
-        if: steps.tmux.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/tmux
-          key: ${{ steps.tmux.outputs.cache-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: native-lisp-tmux-${{ matrix.tmux }}-attempt-${{ github.run_attempt }}
           path: |
-            build/tmux/provenance/
-            build/tmux/logs/
+            ${{ steps.tmux.outputs.prefix }}/build.json
             dist/*-evidence.json

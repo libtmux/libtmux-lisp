@@ -65,6 +65,18 @@ binary; empty or whitespace-only values count as unset and default to `tmux` on
 PATH. The supported range is 3.3a through 3.8. CI tests only those two
 endpoints to reduce build time.
 
+To install local tmux matrix versions (`3.0a`-`3.8`, `preview`, or git refs)
+with mise, use [libtmux/mise-tmux](https://github.com/libtmux/mise-tmux)
+(`v0.1.0`):
+
+```console
+$ mise plugins install tmux https://github.com/libtmux/mise-tmux
+```
+
+```console
+$ mise install tmux@3.3a tmux@3.8
+```
+
 ## Verification
 
 Run the timed mid loop from the repository root:
