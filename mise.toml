@@ -89,11 +89,11 @@ run = "sbcl --script tools/test.lisp control"
 
 [tasks.integration]
 description = "Run isolated tmux integration tests in parallel across cores (outer loop)"
-run = """
+run = '''
 bash -euo pipefail -c '
   sbcl --noinform --no-sysinit --no-userinit --non-interactive --load tools/load.lisp \
-    --eval "(asdf:load-system \\"libtmux/tests/integration\\")" \
-    --eval "(asdf:load-system \\"cl-ppcre\\")"
+    --eval "(asdf:load-system \"libtmux/tests/integration\")" \
+    --eval "(asdf:load-system \"cl-ppcre\")"
   groups=(
     "sbcl --script tools/test.lisp transport-integration integration"
     "sbcl --script tools/test.lisp workspace-apply-integration"
@@ -102,13 +102,16 @@ bash -euo pipefail -c '
     "sbcl --script tools/test.lisp workspace-apply-race-integration"
     "sbcl --script scripts/examples/tests/example-cleanup.lisp"
   )
-  printf "%s\\0" "${groups[@]}" | xargs -0 -P 4 -n 1 bash -euo pipefail -c '\''
+  run_group() {
+    local log
     log=$(mktemp)
-    trap "cat \\"$log\\"; rm -f \\"$log\\"" EXIT
+    trap "cat \"$log\"; rm -f \"$log\"" EXIT
     sbcl --script scripts/test-processes/test-processes.lisp $1 >"$log" 2>&1
-  '\'' _
+  }
+  export -f run_group
+  printf "%s\0" "${groups[@]}" | xargs -0 -P 4 -n 1 bash -euo pipefail -c "run_group \"\$1\"" _
 '
-"""
+'''
 
 [tasks.package]
 description = "Build a source archive and verify an isolated core consumer"
