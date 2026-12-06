@@ -9,9 +9,44 @@ name: docs
 
 on:
   pull_request:
+    paths:
+      - 'src/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'data/**'
+      - 'tools/documentation.lisp'
+      - 'tools/load.lisp'
+      - 'scripts/doc-examples/**'
+      - 'scripts/check-documentation-artifact/**'
+      - 'scripts/support/**'
+      - 'libtmux.asd'
+      - '.tool-versions'
+      - 'mise.toml'
+      - 'qlfile'
+      - 'qlfile.lock'
+      - '.github/workflows/docs.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
   push:
     branches: [master]
-    tags: ['v*']
+    paths:
+      - 'src/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'data/**'
+      - 'tools/documentation.lisp'
+      - 'tools/load.lisp'
+      - 'scripts/doc-examples/**'
+      - 'scripts/check-documentation-artifact/**'
+      - 'scripts/support/**'
+      - 'libtmux.asd'
+      - '.tool-versions'
+      - 'mise.toml'
+      - 'qlfile'
+      - 'qlfile.lock'
+      - '.github/workflows/docs.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
   workflow_dispatch:
     inputs:
       source-ref:
@@ -46,11 +81,10 @@ on:
 permissions:
   contents: read
 
-# Keep publication and preview cleanup in one queue. The lock covers builds,
-# so a closed pull request cannot delete a preview before its build publishes.
+# Cancel superseded PR builds immediately; keep production publication serialized on publish job.
 concurrency:
-  group: docs-deploy-${{ github.repository }}
-  cancel-in-progress: false
+  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The shared identity uses github.sha, the tested pull-request merge commit.
@@ -71,6 +105,9 @@ jobs:
   publish:
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.outputs.should-publish == 'true'
+    concurrency:
+      group: docs-deploy-${{ github.repository }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}

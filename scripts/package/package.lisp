@@ -1,7 +1,7 @@
 ;;; Build the source archive and load it as an isolated consumer, without the
 ;;; project environment or optional libraries.
 ;;;
-;;;   sbcl --script scripts/package/package.lisp [--examples]
+;;;   sbcl --script scripts/package/package.lisp [--examples | --examples-only]
 ;;;
 ;;; Writes dist/libtmux-source.tar.gz (entries under libtmux/, fixed owner and
 ;;; times from SOURCE_DATE_EPOCH or the HEAD commit) and dist/package-evidence.json.
@@ -10,7 +10,10 @@
 ;;; libraries; each optional system loads only its own dependencies; the
 ;;; workspace command line validates the shipped document. With --examples the
 ;;; integration suites, the documentation excerpts and the examples then run
-;;; from the extracted tree. `mise run package` and `mise run package-examples`
+;;; from the extracted tree. With --examples-only only the shipped examples run
+;;; from the extracted tree (for CI where `mise run check` and `mise run
+;;; integration` already proved consumer isolation and integration suites).
+;;; `mise run package`, `mise run package-examples`, and `mise run archive-examples`
 ;;; run this script.
 
 (unless (find-package "LIBTMUX.SCRIPTS")
@@ -125,7 +128,8 @@
 
 (defun main ()
   (let* ((arguments (rest sb-ext:*posix-argv*))
-         (examples (member "--examples" arguments :test #'string=))
+         (examples-only (member "--examples-only" arguments :test #'string=))
+         (examples (or examples-only (member "--examples" arguments :test #'string=)))
          (root (directory-above *load-truename* 2))
          (started (monotonic-seconds))
          (output (merge-pathnames "dist/" root))
@@ -147,23 +151,25 @@
                   "LIBTMUX_QLOT_SETUP" nil))
                (qlot-environment (environment-with environment "LIBTMUX_QLOT_SETUP"
                                                    (uiop:native-namestring qlot-setup))))
-          (dolist (check (consumer-checks extracted))
-            (destructuring-bind (name qlot forms) check
-              (run-consumer extracted (if qlot qlot-environment environment) forms)
-              (push (cons name "PASS") evidence)))
+          (unless examples-only
+            (dolist (check (consumer-checks extracted))
+              (destructuring-bind (name qlot forms) check
+                (run-consumer extracted (if qlot qlot-environment environment) forms)
+                (push (cons name "PASS") evidence))))
           (when examples
-            (flet ((suites (&rest suites)
-                     (apply #'supervised root qlot-environment
-                            (merge-pathnames "tools/test.lisp" extracted) suites)))
-              (suites "workspace" "control-integration" "configuration-integration" "workspace-integration")
-              (suites "workspace-inspection-integration")
-              (suites "workspace-writer-integration")
-              (dolist (suite '("workspace-apply-integration" "workspace-publication-integration"
-                               "workspace-apply-race-integration" "workspace-public-integration"))
-                (suites suite)))
-            (run (list "sbcl" "--script"
-                       (uiop:native-namestring (merge-pathnames "scripts/doc-examples/doc-examples.lisp" extracted)))
-                 :directory extracted :environment qlot-environment :output :inherit :error-output :inherit)
+            (unless examples-only
+              (flet ((suites (&rest suites)
+                       (apply #'supervised root qlot-environment
+                              (merge-pathnames "tools/test.lisp" extracted) suites)))
+                (suites "workspace" "control-integration" "configuration-integration" "workspace-integration")
+                (suites "workspace-inspection-integration")
+                (suites "workspace-writer-integration")
+                (dolist (suite '("workspace-apply-integration" "workspace-publication-integration"
+                                 "workspace-apply-race-integration" "workspace-public-integration"))
+                  (suites suite)))
+              (run (list "sbcl" "--script"
+                         (uiop:native-namestring (merge-pathnames "scripts/doc-examples/doc-examples.lisp" extracted)))
+                   :directory extracted :environment qlot-environment :output :inherit :error-output :inherit))
             (run (list "sbcl" "--script"
                        (uiop:native-namestring (merge-pathnames "scripts/examples/examples.lisp" extracted)))
                  :directory root :environment qlot-environment :output :inherit :error-output :inherit)
@@ -173,15 +179,17 @@
                                   (cons "elapsed_seconds" (/ (round (* 1000 (- (monotonic-seconds) started))) 1000d0)))
                             (reverse evidence)
                             (when examples
-                              (loop for name in '("archived_examples" "archived_control_integration"
-                                                  "archived_configuration_integration"
-                                                  "archived_workspace_integration" "archived_workspace_unit"
-                                                  "archived_workspace_inspection_integration"
-                                                  "archived_workspace_writer_integration"
-                                                  "archived_workspace_apply_integration"
-                                                  "archived_workspace_public_integration"
-                                                  "archived_workspace_publication_integration"
-                                                  "archived_workspace_apply_race_integration")
+                              (loop for name in (if examples-only
+                                                    '("archived_examples")
+                                                    '("archived_examples" "archived_control_integration"
+                                                      "archived_configuration_integration"
+                                                      "archived_workspace_integration" "archived_workspace_unit"
+                                                      "archived_workspace_inspection_integration"
+                                                      "archived_workspace_writer_integration"
+                                                      "archived_workspace_apply_integration"
+                                                      "archived_workspace_public_integration"
+                                                      "archived_workspace_publication_integration"
+                                                      "archived_workspace_apply_race_integration"))
                                     collect (cons name "PASS")))
                             (list (cons "optional_source" "archive")))))
         (json-write-file (merge-pathnames "package-evidence.json" output) (cons :object result))

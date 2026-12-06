@@ -18,3 +18,13 @@ runs:
       if: steps.qlot.outputs.cache-hit != 'true'
       shell: bash
       run: mise run setup
+    - name: Restore compiled Lisp FASLs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/common-lisp
+          .cache
+        key: fasl-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'mise.toml', 'qlfile.lock', 'libtmux.asd', 'src/**/*.lisp', 'tests/**/*.lisp') }}
+        restore-keys: |
+          fasl-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'mise.toml', 'qlfile.lock') }}-
+          fasl-v1-${{ runner.os }}-${{ runner.arch }}-
