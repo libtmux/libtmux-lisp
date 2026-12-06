@@ -14,6 +14,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-slim
+    outputs:
+      run_integration: ${{ steps.filter.outputs.run_integration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "run_integration=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "run_integration=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "Changed files:"
+          printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Eq '^(src/|tests/|tools/|scripts/|examples/|data/|libtmux\.asd$|qlfile(\.lock)?$|mise\.toml$|\.tool-versions$|docs/tutorial\.md$|\.github/workflows/tests\.yml$|\.github/actions/)'; then
+            echo "run_integration=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_integration=false" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -37,6 +67,8 @@ jobs:
           path: dist/
 
   integration:
+    needs: changes
+    if: needs.changes.outputs.run_integration == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
@@ -58,9 +90,10 @@ jobs:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
         run: /usr/bin/time -p mise run integration
       - name: Check shipped examples and tutorial from an isolated archive
+        if: matrix.tmux == '3.8'
         env:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
-        run: /usr/bin/time -p mise run package-examples
+        run: /usr/bin/time -p mise run archive-examples
       - name: Save the tested tmux build
         if: steps.tmux.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -75,3 +108,29 @@ jobs:
             build/tmux/provenance/
             build/tmux/logs/
             dist/*-evidence.json
+
+  checks-passed:
+    if: always()
+    needs: [changes, check, integration]
+    runs-on: ubuntu-slim
+    steps:
+      - name: Verify required checks
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+          RUN_INTEGRATION: ${{ needs.changes.outputs.run_integration }}
+        run: |
+          set -euo pipefail
+          [[ "$CHECK_RESULT" == "success" ]] || {
+            echo "::error::check job finished with status: $CHECK_RESULT" >&2
+            exit 1
+          }
+          if [[ "$INTEGRATION_RESULT" == "success" ]]; then
+            exit 0
+          fi
+          if [[ "$INTEGRATION_RESULT" == "skipped" && "$RUN_INTEGRATION" == "false" ]]; then
+            echo "Integration skipped on docs/metadata-only pull request."
+            exit 0
+          fi
+          echo "::error::integration job finished with status: $INTEGRATION_RESULT (run_integration=$RUN_INTEGRATION)" >&2
+          exit 1

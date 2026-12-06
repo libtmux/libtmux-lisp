@@ -9,6 +9,24 @@ name: docs
 
 on:
   pull_request:
+    paths:
+      - 'src/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'data/**'
+      - 'tools/documentation.lisp'
+      - 'tools/load.lisp'
+      - 'scripts/doc-examples/**'
+      - 'scripts/check-documentation-artifact/**'
+      - 'scripts/support/**'
+      - 'libtmux.asd'
+      - '.tool-versions'
+      - 'mise.toml'
+      - 'qlfile'
+      - 'qlfile.lock'
+      - '.github/workflows/docs.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
   push:
     branches: [master]
     tags: ['v*']
@@ -46,17 +64,16 @@ on:
 permissions:
   contents: read
 
-# Keep publication and preview cleanup in one queue. The lock covers builds,
-# so a closed pull request cannot delete a preview before its build publishes.
+# Cancel superseded PR builds immediately; keep production publication serialized on publish job.
 concurrency:
-  group: docs-deploy-${{ github.repository }}
-  cancel-in-progress: false
+  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The shared identity uses github.sha, the tested pull-request merge commit.
   # Fork pull requests build without publishing.
   build:
-    uses: libtmux/docs/.github/workflows/port-docs.yml@6e47aa143726238d3e276161e012073c5d1b08ed
+    uses: libtmux/docs/.github/workflows/port-docs.yml@81475d9d9f97df271121cba61d604db9c9caab05
     with:
       port: lisp
       tag-prefix: ''
@@ -71,13 +88,16 @@ jobs:
   publish:
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.outputs.should-publish == 'true'
+    concurrency:
+      group: docs-deploy-${{ github.repository }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@6e47aa143726238d3e276161e012073c5d1b08ed
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@81475d9d9f97df271121cba61d604db9c9caab05
     with:
       path-prefix: lisp/${{ matrix.version }}
       artifact: docs-lisp-${{ matrix.version }}

@@ -88,21 +88,27 @@ description = "Run local control codec, cancellation and resource-scope tests (i
 run = "sbcl --script tools/test.lisp control"
 
 [tasks.integration]
-description = "Run isolated tmux integration tests (outer loop)"
-run = [
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp transport-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp control-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp configuration-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-inspection-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-writer-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-apply-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-publication-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-apply-race-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script tools/test.lisp workspace-public-integration",
-  "sbcl --script scripts/test-processes/test-processes.lisp sbcl --script scripts/examples/tests/example-cleanup.lisp",
-]
+description = "Run isolated tmux integration tests in parallel across cores (outer loop)"
+run = """
+bash -euo pipefail -c '
+  sbcl --noinform --no-sysinit --no-userinit --non-interactive --load tools/load.lisp \
+    --eval "(asdf:load-system \\"libtmux/tests/integration\\")" \
+    --eval "(asdf:load-system \\"cl-ppcre\\")"
+  groups=(
+    "sbcl --script tools/test.lisp transport-integration integration"
+    "sbcl --script tools/test.lisp workspace-apply-integration"
+    "sbcl --script tools/test.lisp workspace-integration workspace-publication-integration control-integration configuration-integration"
+    "sbcl --script tools/test.lisp workspace-public-integration workspace-writer-integration workspace-inspection-integration"
+    "sbcl --script tools/test.lisp workspace-apply-race-integration"
+    "sbcl --script scripts/examples/tests/example-cleanup.lisp"
+  )
+  printf "%s\\0" "${groups[@]}" | xargs -0 -P 4 -n 1 bash -euo pipefail -c '\''
+    log=$(mktemp)
+    trap "cat \\"$log\\"; rm -f \\"$log\\"" EXIT
+    sbcl --script scripts/test-processes/test-processes.lisp $1 >"$log" 2>&1
+  '\'' _
+'
+"""
 
 [tasks.package]
 description = "Build a source archive and verify an isolated core consumer"
@@ -115,6 +121,10 @@ run = "sbcl --script scripts/examples/examples.lisp"
 [tasks.package-examples]
 description = "Run the shipped examples from an isolated source archive (outer loop)"
 run = "sbcl --script scripts/package/package.lisp --examples"
+
+[tasks.archive-examples]
+description = "Run shipped examples and tutorial from an isolated source archive without repeating unit/integration suites"
+run = "sbcl --script scripts/package/package.lisp --examples-only"
 
 [tasks.lint-workflows]
 description = "Validate GitHub Actions workflows with pinned actionlint"
