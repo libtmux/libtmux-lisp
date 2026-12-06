@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-26.04
     outputs:
       run_integration: ${{ steps.filter.outputs.run_integration }}
     steps:
