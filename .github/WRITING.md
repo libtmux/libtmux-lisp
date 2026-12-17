@@ -209,7 +209,9 @@ Keep rationale and rejected alternatives in the commit message.
 
 Use descriptive links, a blank line before lists, and a blank line after
 headings. Wrap repository prose at 80 columns where practical without breaking
-URLs, identifiers, or tables.
+URLs, identifiers, or tables. Never hard-wrap GitHub release notes, issue,
+pull request, or comment bodies; keep each prose paragraph and list item on one
+line (unwrap entries copied from `CHANGELOG.md`).
 
 ### Code blocks
 
