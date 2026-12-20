@@ -3,7 +3,7 @@ description: Install pinned mise tools and restore project-local Qlot dependenci
 runs:
   using: composite
   steps:
-    - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
         version: 2026.11.3
     - name: Restore locked Lisp dependencies
