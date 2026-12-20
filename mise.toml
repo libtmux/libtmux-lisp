@@ -28,7 +28,7 @@ bin = "asdf.lisp"
 [tools."http:qlot"]
 version = '{{ read_file(path=".tool-versions") | regex_replace(pattern="(?s).*http:qlot +([0-9.]+).*", rep="$1") }}'
 url = "https://github.com/fukamachi/qlot/releases/download/{{ version }}/qlot-{{ version }}.tar.gz"
-checksum = "sha256:1b97df7d7ac3b32f6350d0519a048792f2c4da497d43e6346bbe47e488b50ff4"
+checksum = "sha256:fbfcbfaceff3935d509a45e41c1913ae8d31857cf75b8f52c32435a2179c086f"
 strip_components = 1
 bin_path = "bin"
 

@@ -1,4 +1,4 @@
 http:sbcl 2.6.11
 http:asdf-lisp 3.3.7
-http:qlot 1.8.4
+http:qlot 1.8.7
 actionlint 1.7.12
