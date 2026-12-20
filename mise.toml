@@ -17,7 +17,7 @@ postinstall = { run = 'test -e "$MISE_TOOL_INSTALL_PATH/obj/sbcl-home/sbcl.core"
 
 [tools."http:sbcl".platforms.linux-x64]
 url = "https://prdownloads.sourceforge.net/sbcl/sbcl-{{ version }}-x86-64-linux-binary.tar.bz2"
-checksum = "sha256:96e26b0be3aa6ca2a3f03dfd5fc117647fffb96790a9c235e8dcf27df2eba726"
+checksum = "sha256:acce0d9dc21925a43668ff127d7cd322cde14ffb359b87144569805185a68dae"
 
 [tools."http:asdf-lisp"]
 version = '{{ read_file(path=".tool-versions") | regex_replace(pattern="(?s).*http:asdf-lisp +([0-9.]+).*", rep="$1") }}'
