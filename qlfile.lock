@@ -1,7 +1,7 @@
 ("quicklisp" .
  (:class qlot/source/dist:source-dist
   :initargs (:distribution "https://beta.quicklisp.org/dist/quicklisp.txt" :%version :latest)
-  :version "2026-01-01"))
+  :version "2026-11-29"))
 ("fiveam" .
  (:class qlot/source/github:source-github
   :initargs (:repos "lispci/fiveam" :ref "3ba1300a9dd6bafdaef2af76d261d73bdf7e4bf0" :branch nil :tag nil)
