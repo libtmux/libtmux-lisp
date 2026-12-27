@@ -1,0 +1,43 @@
+{
+  "repo": "libtmux/libtmux-lisp",
+  "revision": "8effd263776d3161b6c3849db3b8a2355108dc08",
+  "distributions": [
+    {
+      "name": "libtmux",
+      "version": "0.1.0",
+      "manifest": "libtmux.asd",
+      "repo": "libtmux/libtmux-lisp",
+      "revision": "8effd263776d3161b6c3849db3b8a2355108dc08"
+    }
+  ],
+  "units": [
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/control"
+    },
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/json"
+    },
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/query"
+    },
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/regex"
+    },
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/workspace"
+    },
+    {
+      "unit": "ASDF system",
+      "name": "libtmux/workspace/cli"
+    },
+    {
+      "unit": "script",
+      "name": "libtmux-workspace"
+    }
+  ]
+}

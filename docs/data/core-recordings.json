@@ -1,0 +1,1314 @@
+{
+  "generated": "scripts/gen-core-recording.mjs",
+  "port": "lisp",
+  "repo": "libtmux/libtmux-lisp",
+  "revision": "9f364931a38fafce7bfea7cb4f7e6b32ef49ebb4",
+  "sandbox": {
+    "tmux": "tmux 3.7c",
+    "sbcl": "2.6.10",
+    "asdf": "3.3.7",
+    "shell": "/bin/sh",
+    "rewritten": {
+      "socket": "libtmux-lisp-daemon-a1B2c3",
+      "tmuxExecutable": "/usr/bin/tmux",
+      "tmpdir": "/tmp"
+    }
+  },
+  "capabilities": {
+    "typed-graph": {
+      "program": {
+        "file": "examples/quickstart.lisp",
+        "sha256": "d96430a3149efa3952f05d01b378affb548cbc389f756f48d12c93fed9af76a0"
+      },
+      "stepMap": "hand-written",
+      "printed": [
+        "session demo",
+        "  window 0:editor: %0 %1",
+        "  window 1:logs: %2",
+        "%1 is in window editor of session demo"
+      ],
+      "tmuxBefore": {
+        "sessions": [],
+        "windows": [],
+        "panes": []
+      },
+      "steps": [
+        {
+          "id": "new-session",
+          "label": "libtmux:new-session",
+          "anchor": "(libtmux:new-session",
+          "type": "command-outcome",
+          "returned": {
+            "status": "succeeded",
+            "session": "$0"
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "-u -V",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -V",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "new-session -d -P -F #{session_id} -s demo -n editor -- /bin/sh -c 'exec \\042\\044@\\042' libtmux-exec /bin/cat",
+              "mutates": true,
+              "exit": 0,
+              "stdout": "$0",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t1",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t1\t1\tb25d,80x24,0,0,0\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t80\t24\tcat\t/tmp/marked\thost\t4029730\t0\t/bin/sh -c \"exec \\\"%24@\\\"\" libtmux-exec /bin/cat\nw/clnts/1\t4029656\t1…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "snapshot-before",
+          "label": "libtmux:fetch-snapshot",
+          "anchor": "(before (libtmux:fetch-snapshot client))",
+          "type": "snapshot",
+          "returned": {
+            "sessions": 1,
+            "windows": 1,
+            "panes": 1
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t1",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t1\t1\tb25d,80x24,0,0,0\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t80\t24\tcat\t/tmp/marked\thost\t4029730\t0\t/bin/sh -c \"exec \\\"%24@\\\"\" libtmux-exec /bin/cat\nw/clnts/1\t4029656\t1…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "sessions",
+          "label": "libtmux:sessions",
+          "anchor": "(libtmux:sessions before)",
+          "type": "(vector session)",
+          "returned": [
+            "demo"
+          ],
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "window-links",
+          "label": "libtmux:window-links",
+          "anchor": "(libtmux:window-links demo)",
+          "type": "(vector window-link)",
+          "returned": [
+            0
+          ],
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "editor",
+          "label": "libtmux:window",
+          "anchor": "(libtmux:window editor-link)",
+          "type": "window",
+          "returned": {
+            "id": "@0",
+            "name": "editor"
+          },
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "editor-panes",
+          "label": "libtmux:panes",
+          "anchor": "(libtmux:panes editor)",
+          "type": "(vector pane)",
+          "returned": [
+            "%0"
+          ],
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "b25d,80x24,0,0,0"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "split",
+          "label": "libtmux:split-pane",
+          "anchor": "(libtmux:split-pane",
+          "type": "command-outcome",
+          "returned": {
+            "status": "succeeded",
+            "pane": "%1"
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t1",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t1\t1\tb25d,80x24,0,0,0\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t80\t24\tcat\t/tmp/marked\thost\t4029730\t0\t/bin/sh -c \"exec \\\"%24@\\\"\" libtmux-exec /bin/cat\nw/clnts/1\t4029656\t1…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "split-window -P -F #{pane_id} -t %0 -h -d -- /bin/sh -c 'exec \"$@\"' libtmux-exec /bin/cat",
+              "mutates": true,
+              "exit": 0,
+              "stdout": "%1",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t1",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\thost\t4029730\t0\t/bin/sh -c \"exec \\\"%24@\\\"\" libtmux-exec /bin…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "new-window",
+          "label": "libtmux:new-window",
+          "anchor": "(libtmux:new-window",
+          "type": "command-outcome",
+          "returned": {
+            "status": "succeeded",
+            "window": "@1"
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t1",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\thost\t4029730\t0\t/bin/sh -c \"exec \\\"%24@\\\"\" libtmux-exec /bin…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "new-window -P -F #{window_id} -t $0: -d -n logs -- /bin/sh -c 'exec \"$@\"' libtmux-exec /bin/cat",
+              "mutates": true,
+              "exit": 0,
+              "stdout": "@1",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t2",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nwindow-link/1\t%240\t1\t@1\tlogs\t80\t24\t1\t0\tb25f,80x24,0,0,2\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\t…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "send-text",
+          "label": "libtmux:send-text",
+          "anchor": "(libtmux:send-text",
+          "type": "command-outcome",
+          "returned": {
+            "status": "succeeded"
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t2",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nwindow-link/1\t%240\t1\t@1\tlogs\t80\t24\t1\t0\tb25f,80x24,0,0,2\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\t…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "send-keys -l -t %1 -- 'hello from tmux\\015'",
+              "mutates": true,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "capture",
+          "label": "libtmux:capture-pane",
+          "anchor": "(libtmux:capture-pane",
+          "type": "string",
+          "returned": {
+            "status": "succeeded",
+            "text": "hello from tmux\nhello from tmux"
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t2",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nwindow-link/1\t%240\t1\t@1\tlogs\t80\t24\t1\t0\tb25f,80x24,0,0,2\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\t…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "capture-pane -p -t %1",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "hello from tmux\nhello from tmux\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "snapshot",
+          "label": "libtmux:fetch-snapshot",
+          "anchor": "(snapshot (libtmux:fetch-snapshot client))",
+          "type": "snapshot",
+          "returned": {
+            "sessions": 1,
+            "windows": 2,
+            "panes": 3
+          },
+          "commands": [
+            {
+              "role": "probe",
+              "tmux": "show-options -s -v command-alias",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            {
+              "role": "command",
+              "tmux": "list-sessions -F 'session/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:session_id}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "session/1\t%240\tdemo\t1795064827\t0\t2",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "command",
+              "tmux": "list-commands -F 'w/links/1\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/;s/\u0005/%05/;s/\u0006/%06/;s/\u0007/%07/;s/\b/%08/;s/\t/%09/;s/\n/%0A/;s/\u000b/%0B/;s/\f/%0C/;s/\r/%0D/;s/\u000e/%0E/;s/\u000f/%0F/;s/\u0010/%10/;s/\u0011/%11/;s/\u0012/%12/;s/\u0013/%13/;s/\u0014/%14/;s/\u0015/%15/;s/\u0016/%16/;s/\u0017/%17/;s/\u0018/%18/;s/\u0019/%19/;s/\u001a/%1A/;s/\u001b/%1B/;s/\u001c/%1C/;s/\u001d/%1D/;s/\u001e/%1E/;s/\u001f/%1F/;s//%7F/:pid}\t#{s/%/%25/;s/[$]/%24/;s/\u0001/%01/;s/\u0002/%02/;s/\u0003/%03/;s/\u0004/%04/…",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "w/links/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\nwindow-link/1\t%240\t0\t@0\teditor\t80\t24\t2\t1\t8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}\nwindow-link/1\t%240\t1\t@1\tlogs\t80\t24\t1\t0\tb25f,80x24,0,0,2\nw/panes/1\t4029656\t1795064827\t/tmp/tmp/libtmux-lisp-daemon-a1B2c3/socket\t3.7c\npane/1\t%240\t0\t@0\t%250\t0\t1\t40\t24\tcat\t/tmp/marked\t…",
+              "stderr": "",
+              "shortened": true
+            },
+            {
+              "role": "probe",
+              "tmux": "-u -S <socket> -N",
+              "mutates": false,
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "panes",
+          "label": "libtmux:panes",
+          "anchor": "(libtmux:panes snapshot)",
+          "type": "(vector pane)",
+          "returned": [
+            "%0",
+            "%1",
+            "%2"
+          ],
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "pane-window",
+          "label": "libtmux:window",
+          "anchor": "(libtmux:window pane)",
+          "type": "window",
+          "returned": {
+            "id": "@0",
+            "name": "editor"
+          },
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "owner",
+          "label": "libtmux:session",
+          "anchor": "(libtmux:session (aref",
+          "type": "session",
+          "returned": {
+            "id": "$0",
+            "name": "demo"
+          },
+          "commands": [],
+          "transient": [],
+          "tmux": {
+            "sessions": [
+              {
+                "id": "$0",
+                "name": "demo"
+              }
+            ],
+            "windows": [
+              {
+                "session": "$0",
+                "id": "@0",
+                "index": 0,
+                "name": "editor",
+                "active": true,
+                "layout": "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+              },
+              {
+                "session": "$0",
+                "id": "@1",
+                "index": 1,
+                "name": "logs",
+                "active": false,
+                "layout": "b25f,80x24,0,0,2"
+              }
+            ],
+            "panes": [
+              {
+                "window": "@0",
+                "id": "%0",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 40,
+                "height": 24,
+                "active": true
+              },
+              {
+                "window": "@0",
+                "id": "%1",
+                "command": "cat",
+                "left": 41,
+                "top": 0,
+                "width": 39,
+                "height": 24,
+                "active": false
+              },
+              {
+                "window": "@1",
+                "id": "%2",
+                "command": "cat",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "stop-daemon",
+          "label": "libtmux:with-daemon",
+          "anchor": "(daemon)",
+          "marker": "(libtmux:name owner)",
+          "type": "void",
+          "returned": null,
+          "commands": [],
+          "transient": [],
+          "stopsServer": true,
+          "scopeExit": true,
+          "tmux": {
+            "sessions": [],
+            "windows": [],
+            "panes": []
+          }
+        }
+      ]
+    }
+  }
+}
