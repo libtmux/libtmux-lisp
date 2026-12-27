@@ -1,104 +1,92 @@
 name: docs
 
-# Builds the documentation of trunk and pull requests. Publication requires a
-# manual dispatch with publish enabled, and replaces the site's one copy at
-# https://libtmux.org/lisp/.
-#
-# libtmux/docs builds and publishes the tree through two reusable workflows
-# pinned to one commit. Bump both pins together.
+# A trial of libtmux/docs' action: a push to the docs-action branch publishes to
+# the test sites, dev.libtmux.org and cf-dev.libtmux.org. A pull request is only
+# built and checked. A maintainer can put it online for three days:
+# gh workflow run docs.yml --ref docs-action -f pr=NUMBER
+# Not for the default branch.
 
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'docs/**'
-      - 'examples/**'
-      - 'data/**'
-      - 'tools/documentation.lisp'
-      - 'tools/load.lisp'
-      - 'scripts/doc-examples/**'
-      - 'scripts/check-documentation-artifact/**'
-      - 'scripts/support/**'
-      - 'libtmux.asd'
-      - '.tool-versions'
-      - 'mise.toml'
-      - 'qlfile'
-      - 'qlfile.lock'
-      - '.github/workflows/docs.yml'
-      - 'README.md'
-      - 'CHANGELOG.md'
   push:
-    branches: [master]
-    paths:
-      - 'src/**'
-      - 'docs/**'
-      - 'examples/**'
-      - 'data/**'
-      - 'tools/documentation.lisp'
-      - 'tools/load.lisp'
-      - 'scripts/doc-examples/**'
-      - 'scripts/check-documentation-artifact/**'
-      - 'scripts/support/**'
-      - 'libtmux.asd'
-      - '.tool-versions'
-      - 'mise.toml'
-      - 'qlfile'
-      - 'qlfile.lock'
-      - '.github/workflows/docs.yml'
-      - 'README.md'
-      - 'CHANGELOG.md'
+    branches: [docs-action]
+  pull_request:
   workflow_dispatch:
     inputs:
-      source-ref:
-        description: Exact source ref to build
-        required: true
-        default: master
-      publish:
-        description: Publish after the exact build passes
-        required: true
-        type: boolean
-        default: false
+      pr:
+        description: Pull request to preview. Empty builds and checks this branch.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
-# Cancel superseded PR builds immediately; keep production publication serialized on publish job.
 concurrency:
-  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: docs-action-${{ inputs.pr || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # The shared identity uses github.sha, the tested pull-request merge commit.
-  # Fork pull requests build without publishing.
-  build:
-    uses: libtmux/docs/.github/workflows/port-docs.yml@1010a994972b4cfe39be5ca33076357ed38e6ed7
-    with:
-      port: lisp
-      publish-previews: true
-      source-ref: ${{ inputs.source-ref }}
-      publish: ${{ inputs.publish == true }}
-
-  publish:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.outputs.should-publish == 'true'
-    concurrency:
-      group: docs-deploy-${{ github.repository }}
-      cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+  docs:
+    if: ${{ !inputs.pr }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@1010a994972b4cfe39be5ca33076357ed38e6ed7
-    with:
-      path-prefix: ${{ matrix.tree }}
-      artifact: docs-lisp-${{ matrix.version }}
-      version-kind: ${{ matrix.kind }}
-      require-current-pr: true
-      port: lisp
-      version: ${{ matrix.version }}
-      environment: ${{ matrix.kind == 'pr' && 'docs-preview' || 'docs' }}
-    secrets:
-      role-arn: ${{ secrets[matrix.kind == 'pr' && 'LIBTMUX_DOCS_PREVIEW_ROLE_ARN' || 'LIBTMUX_DOCS_ROLE_ARN'] }}
-      bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.11.3
+          cache: false
+      - run: mise run setup
+      # The test site's role, in the account that production's role names.
+      - id: test-site
+        if: github.event_name == 'push'
+        env:
+          PRODUCTION_ROLE: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
+        run: |
+          account=${PRODUCTION_ROLE%%:role/*}
+          echo "::add-mask::${account##*:}"
+          echo "role-arn=$account:role/libtmux-org-dev-lisp-publisher" >> "$GITHUB_OUTPUT"
+      - id: docs
+        uses: libtmux/docs@c3340c3fb6754d513e8f0f83995a2c9d429b27c1
+        with:
+          port: lisp
+          prepare: |
+            mise run docs-artifact
+          publish: ${{ github.event_name == 'push' }}
+          site: https://dev.libtmux.org
+          role-arn: ${{ steps.test-site.outputs.role-arn }}
+          bucket: s3.dev.libtmux.org
+          cloudflare-worker: libtmux-org-cf-dev-lisp
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  # Runs none of the pull request's code: it publishes what the job above built.
+  preview:
+    if: inputs.pr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - id: test-site
+        env:
+          PRODUCTION_ROLE: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
+        run: |
+          account=${PRODUCTION_ROLE%%:role/*}
+          echo "::add-mask::${account##*:}"
+          echo "role-arn=$account:role/libtmux-org-dev-lisp-preview-publisher" >> "$GITHUB_OUTPUT"
+      - uses: libtmux/docs/preview@c3340c3fb6754d513e8f0f83995a2c9d429b27c1
+        with:
+          port: lisp
+          pull-request: ${{ inputs.pr }}
+          site: https://dev.libtmux.org
+          role-arn: ${{ steps.test-site.outputs.role-arn }}
+          bucket: s3.dev.libtmux.org
