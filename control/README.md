@@ -11,7 +11,7 @@
 
 # libtmux/control
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/)
 
 </div>
 
@@ -19,7 +19,7 @@ Queue tmux requests and read pane output as bytes over one persistent
 connection. Needs only core `libtmux`, and tmux 3.8 or newer even though core
 works on older releases.
 
-[Documentation](https://libtmux.org/en/lisp/) · [Control API][api-control]
+[Documentation](https://libtmux.org/lisp/) · [Control API][api-control]
 
 ## Load it
 
@@ -127,9 +127,9 @@ More: [control guide](../docs/control.md) ·
 
 [Control API][api-control] · [Changelog](../CHANGELOG.md) · [MIT](../LICENSE)
 
-[api-await-request]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-await-request/
-[api-control]: https://libtmux.org/en/lisp/latest/reference/libtmux-control/
-[api-next-event]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-next-event/
-[api-submit-command]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-submit-command/
-[api-with-connection]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-with-connection/
-[api-with-reconnection]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-with-reconnection/
+[api-await-request]: https://libtmux.org/lisp/reference/libtmux-control-await-request/
+[api-control]: https://libtmux.org/lisp/reference/libtmux-control/
+[api-next-event]: https://libtmux.org/lisp/reference/libtmux-control-next-event/
+[api-submit-command]: https://libtmux.org/lisp/reference/libtmux-control-submit-command/
+[api-with-connection]: https://libtmux.org/lisp/reference/libtmux-control-with-connection/
+[api-with-reconnection]: https://libtmux.org/lisp/reference/libtmux-control-with-reconnection/

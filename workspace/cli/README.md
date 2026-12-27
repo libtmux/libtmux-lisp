@@ -11,7 +11,7 @@
 
 # libtmux/workspace/cli
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/latest/workspace/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/workspace/)
 
 </div>
 
@@ -19,7 +19,7 @@ Validate workspace files, inspect ownership, preview changes and apply them to
 a tmux endpoint you name. Depends only on
 [`libtmux/workspace`](../README.md).
 
-[Documentation](https://libtmux.org/en/lisp/latest/workspace/) ·
+[Documentation](https://libtmux.org/lisp/workspace/) ·
 [CLI API][api-cli]
 
 ## Load it
@@ -82,5 +82,5 @@ Load the adapter:
 [Workspace library](../README.md) · [CLI API][api-cli] ·
 [Changelog](../../CHANGELOG.md) · [MIT](../../LICENSE)
 
-[api-cli]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-cli/
-[api-main]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-cli-main/
+[api-cli]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-cli/
+[api-main]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-cli-main/

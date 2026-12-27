@@ -11,14 +11,14 @@
 
 # libtmux/json
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/)
 
 </div>
 
 Save and restore query filters as bounded `libtmux.lisp.filter/1` JSON.
 Needs [`libtmux/query`](../query/README.md) and Jzon; never calls tmux.
 
-[Documentation](https://libtmux.org/en/lisp/) · [JSON API][api-json]
+[Documentation](https://libtmux.org/lisp/) · [JSON API][api-json]
 
 ## Load it
 
@@ -122,6 +122,6 @@ More: [schema and limits](../docs/query-interchange.md) ·
 [JSON API][api-json] · [Queries](../docs/queries.md) ·
 [Changelog](../CHANGELOG.md) · [MIT](../LICENSE)
 
-[api-json]: https://libtmux.org/en/lisp/latest/reference/libtmux-json/
-[api-read-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-json-read-filter/
-[api-write-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-json-write-filter/
+[api-json]: https://libtmux.org/lisp/reference/libtmux-json/
+[api-read-filter]: https://libtmux.org/lisp/reference/libtmux-json-read-filter/
+[api-write-filter]: https://libtmux.org/lisp/reference/libtmux-json-write-filter/

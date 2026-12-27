@@ -11,14 +11,14 @@
 
 # libtmux/regex
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/)
 
 </div>
 
 Add CL-PPCRE search and full-match operators to native queries. Needs
 [`libtmux/query`](../query/README.md) and CL-PPCRE; never calls tmux.
 
-[Documentation](https://libtmux.org/en/lisp/) · [Query API][api-query]
+[Documentation](https://libtmux.org/lisp/) · [Query API][api-query]
 
 ## Load it
 
@@ -100,6 +100,6 @@ More: [regex operators and modes](../docs/queries.md#add-optional-regex-operator
 [Query API][api-query] · [Interchange](../docs/query-interchange.md) ·
 [Changelog](../CHANGELOG.md) · [MIT](../LICENSE)
 
-[api-compile-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-compile-filter/
-[api-matching]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-matching/
-[api-query]: https://libtmux.org/en/lisp/latest/reference/libtmux-query/
+[api-compile-filter]: https://libtmux.org/lisp/reference/libtmux-query-compile-filter/
+[api-matching]: https://libtmux.org/lisp/reference/libtmux-query-matching/
+[api-query]: https://libtmux.org/lisp/reference/libtmux-query/
