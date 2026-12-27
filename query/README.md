@@ -11,14 +11,14 @@
 
 # libtmux/query
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/)
 
 </div>
 
 Filter captured tmux objects with plain Lisp predicates or validated query
 data. Needs only core `libtmux`; never calls tmux.
 
-[Documentation](https://libtmux.org/en/lisp/) · [Query API][api-query]
+[Documentation](https://libtmux.org/lisp/) · [Query API][api-query]
 
 ## Load it
 
@@ -98,8 +98,8 @@ More: [query guide](../docs/queries.md) ·
 [Regex operators](../regex/README.md) · [JSON documents](../json/README.md) ·
 [Changelog](../CHANGELOG.md) · [MIT](../LICENSE)
 
-[api-compile-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-compile-filter/
-[api-matching]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-matching/
-[api-one-or-none]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-one-or-none/
-[api-predicate]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-predicate/
-[api-query]: https://libtmux.org/en/lisp/latest/reference/libtmux-query/
+[api-compile-filter]: https://libtmux.org/lisp/reference/libtmux-query-compile-filter/
+[api-matching]: https://libtmux.org/lisp/reference/libtmux-query-matching/
+[api-one-or-none]: https://libtmux.org/lisp/reference/libtmux-query-one-or-none/
+[api-predicate]: https://libtmux.org/lisp/reference/libtmux-query-predicate/
+[api-query]: https://libtmux.org/lisp/reference/libtmux-query/

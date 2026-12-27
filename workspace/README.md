@@ -11,7 +11,7 @@
 
 # libtmux/workspace
 
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/latest/workspace/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/workspace/)
 
 </div>
 
@@ -19,7 +19,7 @@ Declare an owned tmux workspace as Lisp data or bounded JSON, preview the
 changes locally, then apply them through a client you pass. Needs core
 `libtmux` and Jzon; core never loads it for you.
 
-[Documentation](https://libtmux.org/en/lisp/latest/workspace/) ·
+[Documentation](https://libtmux.org/lisp/workspace/) ·
 [Workspace API][api-workspace]
 
 ## Load it
@@ -130,9 +130,9 @@ More: [preview and apply](../docs/workspace-owned.md#acquire-preview-and-apply)
 [Ownership design](../docs/design/workspace-v2.md) ·
 [CLI system](cli/README.md) · [Changelog](../CHANGELOG.md) · [MIT](../LICENSE)
 
-[api-apply-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-apply-workspace/
-[api-fetch-workspace-state]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-fetch-workspace-state/
-[api-make-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-make-workspace/
-[api-plan-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-plan-workspace/
-[api-result-outcomes]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-result-outcomes/
-[api-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace/
+[api-apply-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-apply-workspace/
+[api-fetch-workspace-state]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-fetch-workspace-state/
+[api-make-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-make-workspace/
+[api-plan-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-plan-workspace/
+[api-result-outcomes]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-result-outcomes/
+[api-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace/

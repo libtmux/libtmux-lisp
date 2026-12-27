@@ -12,7 +12,7 @@
 # libtmux for Common Lisp
 
 [![Native Lisp checks](https://github.com/libtmux/libtmux-lisp/actions/workflows/tests.yml/badge.svg)](https://github.com/libtmux/libtmux-lisp/actions/workflows/tests.yml)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/lisp/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/lisp/)
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/libtmux/libtmux-lisp/blob/master/LICENSE)
 
 </div>
@@ -21,8 +21,8 @@ Drive tmux from Common Lisp: [sessions][api-session], [windows][api-window],
 [window links][api-window-link] and [panes][api-pane] as CLOS objects, queried
 with plain sequences, changed through an explicit [`client`][api-client].
 
-[Documentation](https://libtmux.org/en/lisp/) ·
-[API reference](https://libtmux.org/en/lisp/latest/reference/) ·
+[Documentation](https://libtmux.org/lisp/) ·
+[API reference](https://libtmux.org/lisp/reference/) ·
 [REPL tutorial](docs/tutorial.md)
 
 ## Install from source
@@ -490,7 +490,7 @@ Definitions are in [`libtmux.asd`](libtmux.asd); source is in `src/`.
 Captures the CLOS object graph and runs explicit tmux operations through a
 [`libtmux:client`][api-client], with ASDF and UIOP alone.
 
-[API reference][api-core] · [Guides](https://libtmux.org/en/lisp/latest/guides/) ·
+[API reference][api-core] · [Guides](https://libtmux.org/lisp/guides/) ·
 [REPL tutorial](docs/tutorial.md)
 
 ### [`libtmux/query`](https://github.com/libtmux/libtmux-lisp/tree/master/query): native queries
@@ -528,7 +528,7 @@ that queues requests and streams pane output.
 previews and reconciliation stay explicit.
 
 [API reference][api-workspace] ·
-[Workspace docs](https://libtmux.org/en/lisp/latest/workspace/) ·
+[Workspace docs](https://libtmux.org/lisp/workspace/) ·
 [README](workspace/README.md)
 
 ### [`libtmux/workspace/cli`](https://github.com/libtmux/libtmux-lisp/tree/master/workspace/cli): the workspace command line
@@ -599,51 +599,51 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [tmux](https://github.com/tmux/tmux). [Artwork](assets/README.md) ·
 [MIT License](LICENSE).
 
-[api-apply-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-apply-workspace/
-[api-await-request]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-await-request/
-[api-capture-pane]: https://libtmux.org/en/lisp/latest/reference/libtmux-capture-pane/
-[api-cli]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-cli/
-[api-client]: https://libtmux.org/en/lisp/latest/reference/libtmux-client/
-[api-client-busy]: https://libtmux.org/en/lisp/latest/reference/libtmux-client-busy/
-[api-command-outcome]: https://libtmux.org/en/lisp/latest/reference/libtmux-command-outcome/
-[api-compile-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-compile-filter/
-[api-control]: https://libtmux.org/en/lisp/latest/reference/libtmux-control/
-[api-core]: https://libtmux.org/en/lisp/latest/reference/libtmux/
-[api-daemon]: https://libtmux.org/en/lisp/latest/reference/libtmux-daemon/
-[api-explain]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-explain/
-[api-fetch-snapshot]: https://libtmux.org/en/lisp/latest/reference/libtmux-fetch-snapshot/
-[api-fetch-workspace-state]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-fetch-workspace-state/
-[api-items]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-items/
-[api-json]: https://libtmux.org/en/lisp/latest/reference/libtmux-json/
-[api-kill-pane]: https://libtmux.org/en/lisp/latest/reference/libtmux-kill-pane/
-[api-kill-server]: https://libtmux.org/en/lisp/latest/reference/libtmux-kill-server/
-[api-kill-session]: https://libtmux.org/en/lisp/latest/reference/libtmux-kill-session/
-[api-kill-window]: https://libtmux.org/en/lisp/latest/reference/libtmux-kill-window/
-[api-make-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-make-workspace/
-[api-matching]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-matching/
-[api-new-session]: https://libtmux.org/en/lisp/latest/reference/libtmux-new-session/
-[api-next-event]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-next-event/
-[api-pane]: https://libtmux.org/en/lisp/latest/reference/libtmux-pane/
-[api-panes]: https://libtmux.org/en/lisp/latest/reference/libtmux-panes/
-[api-plan-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace-plan-workspace/
-[api-query]: https://libtmux.org/en/lisp/latest/reference/libtmux-query/
-[api-read-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-json-read-filter/
-[api-resize-pane]: https://libtmux.org/en/lisp/latest/reference/libtmux-resize-pane/
-[api-resize-window]: https://libtmux.org/en/lisp/latest/reference/libtmux-resize-window/
-[api-send-text]: https://libtmux.org/en/lisp/latest/reference/libtmux-send-text/
-[api-session]: https://libtmux.org/en/lisp/latest/reference/libtmux-session-type/
-[api-set-hook]: https://libtmux.org/en/lisp/latest/reference/libtmux-set-hook/
-[api-set-option]: https://libtmux.org/en/lisp/latest/reference/libtmux-set-option/
-[api-show-hooks]: https://libtmux.org/en/lisp/latest/reference/libtmux-show-hooks/
-[api-show-options]: https://libtmux.org/en/lisp/latest/reference/libtmux-show-options/
-[api-split-pane]: https://libtmux.org/en/lisp/latest/reference/libtmux-split-pane/
-[api-submit-command]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-submit-command/
-[api-where]: https://libtmux.org/en/lisp/latest/reference/libtmux-query-where/
-[api-window]: https://libtmux.org/en/lisp/latest/reference/libtmux-window-type/
-[api-window-link]: https://libtmux.org/en/lisp/latest/reference/libtmux-window-link/
-[api-with-client]: https://libtmux.org/en/lisp/latest/reference/libtmux-with-client/
-[api-with-connection]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-with-connection/
-[api-with-daemon]: https://libtmux.org/en/lisp/latest/reference/libtmux-with-daemon/
-[api-with-reconnection]: https://libtmux.org/en/lisp/latest/reference/libtmux-control-with-reconnection/
-[api-workspace]: https://libtmux.org/en/lisp/latest/workspace/reference/libtmux-workspace/
-[api-write-filter]: https://libtmux.org/en/lisp/latest/reference/libtmux-json-write-filter/
+[api-apply-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-apply-workspace/
+[api-await-request]: https://libtmux.org/lisp/reference/libtmux-control-await-request/
+[api-capture-pane]: https://libtmux.org/lisp/reference/libtmux-capture-pane/
+[api-cli]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-cli/
+[api-client]: https://libtmux.org/lisp/reference/libtmux-client/
+[api-client-busy]: https://libtmux.org/lisp/reference/libtmux-client-busy/
+[api-command-outcome]: https://libtmux.org/lisp/reference/libtmux-command-outcome/
+[api-compile-filter]: https://libtmux.org/lisp/reference/libtmux-query-compile-filter/
+[api-control]: https://libtmux.org/lisp/reference/libtmux-control/
+[api-core]: https://libtmux.org/lisp/reference/libtmux/
+[api-daemon]: https://libtmux.org/lisp/reference/libtmux-daemon/
+[api-explain]: https://libtmux.org/lisp/reference/libtmux-query-explain/
+[api-fetch-snapshot]: https://libtmux.org/lisp/reference/libtmux-fetch-snapshot/
+[api-fetch-workspace-state]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-fetch-workspace-state/
+[api-items]: https://libtmux.org/lisp/reference/libtmux-query-items/
+[api-json]: https://libtmux.org/lisp/reference/libtmux-json/
+[api-kill-pane]: https://libtmux.org/lisp/reference/libtmux-kill-pane/
+[api-kill-server]: https://libtmux.org/lisp/reference/libtmux-kill-server/
+[api-kill-session]: https://libtmux.org/lisp/reference/libtmux-kill-session/
+[api-kill-window]: https://libtmux.org/lisp/reference/libtmux-kill-window/
+[api-make-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-make-workspace/
+[api-matching]: https://libtmux.org/lisp/reference/libtmux-query-matching/
+[api-new-session]: https://libtmux.org/lisp/reference/libtmux-new-session/
+[api-next-event]: https://libtmux.org/lisp/reference/libtmux-control-next-event/
+[api-pane]: https://libtmux.org/lisp/reference/libtmux-pane/
+[api-panes]: https://libtmux.org/lisp/reference/libtmux-panes/
+[api-plan-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace-plan-workspace/
+[api-query]: https://libtmux.org/lisp/reference/libtmux-query/
+[api-read-filter]: https://libtmux.org/lisp/reference/libtmux-json-read-filter/
+[api-resize-pane]: https://libtmux.org/lisp/reference/libtmux-resize-pane/
+[api-resize-window]: https://libtmux.org/lisp/reference/libtmux-resize-window/
+[api-send-text]: https://libtmux.org/lisp/reference/libtmux-send-text/
+[api-session]: https://libtmux.org/lisp/reference/libtmux-session-type/
+[api-set-hook]: https://libtmux.org/lisp/reference/libtmux-set-hook/
+[api-set-option]: https://libtmux.org/lisp/reference/libtmux-set-option/
+[api-show-hooks]: https://libtmux.org/lisp/reference/libtmux-show-hooks/
+[api-show-options]: https://libtmux.org/lisp/reference/libtmux-show-options/
+[api-split-pane]: https://libtmux.org/lisp/reference/libtmux-split-pane/
+[api-submit-command]: https://libtmux.org/lisp/reference/libtmux-control-submit-command/
+[api-where]: https://libtmux.org/lisp/reference/libtmux-query-where/
+[api-window]: https://libtmux.org/lisp/reference/libtmux-window-type/
+[api-window-link]: https://libtmux.org/lisp/reference/libtmux-window-link/
+[api-with-client]: https://libtmux.org/lisp/reference/libtmux-with-client/
+[api-with-connection]: https://libtmux.org/lisp/reference/libtmux-control-with-connection/
+[api-with-daemon]: https://libtmux.org/lisp/reference/libtmux-with-daemon/
+[api-with-reconnection]: https://libtmux.org/lisp/reference/libtmux-control-with-reconnection/
+[api-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace/
+[api-write-filter]: https://libtmux.org/lisp/reference/libtmux-json-write-filter/
