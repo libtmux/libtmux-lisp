@@ -1,0 +1,19 @@
+{
+  "objects": {
+    "server": "libtmux:client",
+    "session": "libtmux:session/type",
+    "window": "libtmux:window/type",
+    "pane": "libtmux:pane"
+  },
+  "capabilities": {
+    "objects": "libtmux:snapshot",
+    "ids": "libtmux:id",
+    "queries": "libtmux.query:compile-filter",
+    "errors": "libtmux:libtmux-error",
+    "traversal": "libtmux:fetch-snapshot",
+    "argv": "libtmux:run-command",
+    "send-keys": "libtmux:send-keys",
+    "capture": "libtmux:capture-pane",
+    "version-gate": "libtmux:unsupported-capability"
+  }
+}
