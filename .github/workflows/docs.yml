@@ -79,7 +79,7 @@ jobs:
           version: 2026.11.3
           cache: false
       - run: mise run setup
-      - uses: libtmux/docs@0823b0fcc9ff396f3eae6122577af058f2b835f5
+      - uses: libtmux/docs@1177f1b942a35532441488bc0e1bc52139681353
         with:
           port: lisp
           prepare: |
