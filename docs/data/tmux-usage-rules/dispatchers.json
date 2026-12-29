@@ -1,0 +1,149 @@
+[
+  {
+    "port": "lisp",
+    "name": "perform-command",
+    "why": "Validates and guards the tmux argument list, then sends it through the owned subprocess transport.",
+    "evidence": [
+      {
+        "at": "src/dispatch.lisp",
+        "has": [
+          "(defun perform-command"
+        ],
+        "reaches": [
+          {
+            "at": "src/dispatch.lisp",
+            "has": [
+              "(execute-tmux client encoded token"
+            ],
+            "calls": "execute-tmux"
+          },
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(execute-command"
+            ],
+            "calls": "execute-command"
+          },
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(run-process argv"
+            ],
+            "calls": "run-process"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(acquire-job job)"
+            ],
+            "calls": "acquire-job"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(uiop:launch-program"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "name": "execute-tmux",
+    "why": "Sends the complete tmux argument list through the owned subprocess transport.",
+    "evidence": [
+      {
+        "at": "src/client.lisp",
+        "has": [
+          "(defun execute-tmux"
+        ],
+        "reaches": [
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(execute-command"
+            ],
+            "calls": "execute-command"
+          },
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(run-process argv"
+            ],
+            "calls": "run-process"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(acquire-job job)"
+            ],
+            "calls": "acquire-job"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(uiop:launch-program"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "name": "operate-on-target",
+    "why": "Adds an exact target to the command it is given, then sends it through the guarded subprocess path.",
+    "evidence": [
+      {
+        "at": "src/geometry.lisp",
+        "has": [
+          "(defun operate-on-target"
+        ],
+        "reaches": [
+          {
+            "at": "src/geometry.lisp",
+            "has": [
+              "(apply #'perform-command"
+            ],
+            "calls": "perform-command"
+          },
+          {
+            "at": "src/dispatch.lisp",
+            "has": [
+              "(execute-tmux client encoded token"
+            ],
+            "calls": "execute-tmux"
+          },
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(execute-command"
+            ],
+            "calls": "execute-command"
+          },
+          {
+            "at": "src/client.lisp",
+            "has": [
+              "(run-process argv"
+            ],
+            "calls": "run-process"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(acquire-job job)"
+            ],
+            "calls": "acquire-job"
+          },
+          {
+            "at": "src/process-sbcl.lisp",
+            "has": [
+              "(uiop:launch-program"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

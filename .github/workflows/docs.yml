@@ -1,14 +1,14 @@
 name: docs
 
-# Builds the documentation of trunk and pull requests. Publication requires a
-# manual dispatch with publish enabled, and replaces the site's one copy at
-# https://libtmux.org/lisp/.
-#
-# libtmux/docs builds and publishes the tree through two reusable workflows
-# pinned to one commit. Bump both pins together.
+# Publishes https://libtmux.org/lisp/. A push to master publishes, and so does
+# a release tag, so that the install commands name the new release. Both build
+# the newest master, so a run that a newer one replaces in the queue loses
+# nothing. A pull request is built and checked, never published.
 
 on:
-  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
     paths:
       - 'src/**'
       - 'docs/**'
@@ -27,8 +27,7 @@ on:
       - '.github/workflows/docs.yml'
       - 'README.md'
       - 'CHANGELOG.md'
-  push:
-    branches: [master]
+  pull_request:
     paths:
       - 'src/**'
       - 'docs/**'
@@ -49,56 +48,42 @@ on:
       - 'CHANGELOG.md'
   workflow_dispatch:
     inputs:
-      source-ref:
-        description: Exact source ref to build
-        required: true
-        default: master
       publish:
-        description: Publish after the exact build passes
-        required: true
+        description: Publish after the build and its checks pass
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-# Cancel superseded PR builds immediately; keep production publication serialized on publish job.
 concurrency:
-  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  group: docs-${{ (github.event_name == 'push' || inputs.publish) && 'publish' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The shared identity uses github.sha, the tested pull-request merge commit.
-  # Fork pull requests build without publishing.
-  build:
-    uses: libtmux/docs/.github/workflows/port-docs.yml@3aace0ad568ec580a8ca81f0154f75dec6ed4c26
-    with:
-      port: lisp
-      publish-previews: true
-      source-ref: ${{ inputs.source-ref }}
-      publish: ${{ inputs.publish == true }}
-
-  publish:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.outputs.should-publish == 'true'
-    concurrency:
-      group: docs-deploy-${{ github.repository }}
-      cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ (github.event_name == 'push' || inputs.publish) && 'docs' || '' }}
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@3aace0ad568ec580a8ca81f0154f75dec6ed4c26
-    with:
-      path-prefix: ${{ matrix.tree }}
-      artifact: docs-lisp-${{ matrix.version }}
-      version-kind: ${{ matrix.kind }}
-      require-current-pr: true
-      port: lisp
-      version: ${{ matrix.version }}
-      environment: ${{ matrix.kind == 'pr' && 'docs-preview' || 'docs' }}
-    secrets:
-      role-arn: ${{ secrets[matrix.kind == 'pr' && 'LIBTMUX_DOCS_PREVIEW_ROLE_ARN' || 'LIBTMUX_DOCS_ROLE_ARN'] }}
-      bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ (github.event_name == 'push' || inputs.publish) && 'master' || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.11.3
+          cache: false
+      - run: mise run setup
+      - uses: libtmux/docs@0823b0fcc9ff396f3eae6122577af058f2b835f5
+        with:
+          port: lisp
+          prepare: |
+            mise run docs-artifact
+          publish: ${{ github.event_name == 'push' || inputs.publish == true }}
+          role-arn: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
+          bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}

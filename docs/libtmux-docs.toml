@@ -1,0 +1,85 @@
+schema = 1
+
+[ports.lisp]
+projectName = "libtmux-lisp"
+logoLanguage = "lisp"
+shortName = "CL"
+name = "Common Lisp"
+language = "Common Lisp"
+packageName = "libtmux"
+repo = "libtmux/libtmux-lisp"
+checkout = "~/work/libtmux/libtmux-lisp"
+worktree = "~/work/libtmux/libtmux-lisp-docs-site"
+tagGrammar = "semver"
+renderer = "astro"
+generator = "SBCL package introspection, docstrings and CLOS metadata"
+workspaceCli = "mise exec -- sbcl --script tools/workspace-cli.lisp"
+workspaceCliRun = "sbcl --script tools/workspace-cli.lisp"
+workspaceCliAvailability = "local"
+installNote = "Source-only and unreleased. Requires Linux x86-64, SBCL 2.6.10, ASDF/UIOP 3.3.7 and tmux 3.3a or newer; plain tmux 3.3 is rejected."
+
+[ports.lisp.docsDispatch]
+workflow = "docs.yml"
+
+[ports.lisp.source]
+path = "src"
+ref = "master"
+
+[ports.lisp.productAvailability]
+workspace = "available"
+mcp = "excluded"
+
+[ports.lisp.productDescriptions]
+workspace = "Build the CLI from source to validate, plan, apply and inspect owned JSON workspaces through the native Common Lisp engine."
+
+[[ports.lisp.packages]]
+id = "workspace"
+name = "libtmux/workspace"
+require = "(asdf:load-system \"libtmux/workspace\")"
+executable = "mise exec -- sbcl --script tools/workspace-cli.lisp"
+
+[ports.lisp.packages.source]
+path = "src"
+ref = "master"
+
+[[ports.lisp.packages.installs]]
+label = "Source checkout"
+target = "Terminal"
+lang = "console"
+code = '''
+git clone https://github.com/libtmux/libtmux-lisp.git
+cd libtmux-lisp
+mise trust
+mise install
+mise run setup'''
+note = "Loads the workspace ASDF systems and command from the same locked source checkout as the core library."
+
+[[ports.lisp.installs]]
+label = "Source checkout"
+target = "Terminal"
+lang = "console"
+code = '''
+git clone https://github.com/libtmux/libtmux-lisp.git
+cd libtmux-lisp
+mise trust
+mise install
+mise run setup'''
+note = "The 0.1.0 ASDF systems are unreleased. This installs the pinned SBCL, ASDF and Qlot toolchain from source."
+
+[ports.lisp.initProject]
+code = '''
+mkdir my-tmux-app
+cd my-tmux-app'''
+lang = "console"
+
+[ports.lisp.installForms.release]
+code = "git clone --branch {tag} --depth 1 https://github.com/libtmux/libtmux-lisp.git vendor/libtmux-lisp"
+lang = "console"
+
+[ports.lisp.installForms.prerelease]
+code = "git clone --branch {tag} --depth 1 https://github.com/libtmux/libtmux-lisp.git vendor/libtmux-lisp"
+lang = "console"
+
+[ports.lisp.installForms.git]
+code = "git clone https://github.com/libtmux/libtmux-lisp.git vendor/libtmux-lisp"
+lang = "console"

@@ -1,0 +1,368 @@
+[
+  {
+    "port": "lisp",
+    "symbol": "libtmux:fetch-snapshot",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ],
+        "in": "libtmux:fetch-snapshot"
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "symbol": "libtmux:fetch-sessions",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(sessions (apply #'fetch-snapshot client options))"
+        ],
+        "in": "libtmux:fetch-sessions"
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "symbol": "libtmux:fetch-windows",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(windows (apply #'fetch-snapshot client options))"
+        ],
+        "in": "libtmux:fetch-windows"
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "symbol": "libtmux:fetch-panes",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(panes (apply #'fetch-snapshot client options))"
+        ],
+        "in": "libtmux:fetch-panes"
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "symbol": "libtmux:fetch-clients",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(clients (apply #'fetch-snapshot client options))"
+        ],
+        "in": "libtmux:fetch-clients"
+      }
+    ]
+  },
+  {
+    "port": "lisp",
+    "symbol": "libtmux:refresh",
+    "command": "list-panes",
+    "scope": "server",
+    "when": "the server has sessions",
+    "evidence": [
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(execute-tmux client arguments token"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(:pane \"pane/1\" (\"list-panes\" \"-a\")"
+        ]
+      },
+      {
+        "at": "src/records.lisp",
+        "has": [
+          "(loop for name in '(:window-link :pane :client)",
+          "(rest (row-command name))"
+        ],
+        "span": 6
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(let ((outcome (execute-capture-command client (listing-batch-command)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(when (plusp (length session-rows))",
+          "(capture-listing-batch client token budget before)"
+        ],
+        "span": 3
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(return (acquire-snapshot client token budget entity-limit))"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(libtmux.internal::capture-with-retries client token budget entity-limit)"
+        ]
+      },
+      {
+        "at": "src/capture.lisp",
+        "has": [
+          "(apply #'fetch-snapshot client options))))"
+        ],
+        "in": "libtmux:refresh"
+      }
+    ]
+  }
+]

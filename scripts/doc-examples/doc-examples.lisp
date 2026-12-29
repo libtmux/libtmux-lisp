@@ -88,10 +88,12 @@
 (defun documents (root)
   (append (list (merge-pathnames "README.md" root))
           (mapcar (lambda (name) (merge-pathnames name root)) *system-readmes*)
+          ;; The pages of libtmux.org link by web address, which that site's build checks.
           (sort (remove-if (lambda (path)
-                             (member "_build" (pathname-directory (enough-namestring path
-                                                                                    (merge-pathnames "docs/" root)))
-                                     :test #'equal))
+                             (intersection '("_build" "pages")
+                                           (pathname-directory (enough-namestring path
+                                                                                  (merge-pathnames "docs/" root)))
+                                           :test #'equal))
                            (directory (merge-pathnames "docs/**/*.md" root) :resolve-symlinks nil))
                 #'string< :key #'namestring)))
 
