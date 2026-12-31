@@ -61,6 +61,18 @@
   (declare (ignore argv))
   (sleep (slot-value transport 'delay)))
 
+(defclass after-creation-transport (libtmux.internal::subprocess-transport)
+  ((action :initarg :action))
+  (:documentation "Runs real tmux and calls ACTION once a start's session exists."))
+
+(defmethod libtmux.internal::execute-command :around
+    ((transport after-creation-transport) argv &key &allow-other-keys)
+  (multiple-value-prog1 (call-next-method)
+    (when (find-if (lambda (argument)
+                     (and (stringp argument) (search "new-session" argument)))
+                   argv)
+      (funcall (slot-value transport 'action)))))
+
 (defun release-after-output (client program text)
   "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
 The end of the output can be missing when a program exits right after writing,
@@ -366,3 +378,18 @@ so a program whose output a test asserts holds on until the test has seen it."
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test owned-program-start-cancellation-keeps-its-condition
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((token (libtmux:make-cancellation-token))
+            (transport (slot-value client 'libtmux::transport)))
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance 'after-creation-transport
+                             :action (lambda () (libtmux:cancel token))))
+        (unwind-protect
+             (signals libtmux:command-cancelled
+               (libtmux:start-program client '("/bin/sleep" "1000") :cancel-token token))
+          (setf (slot-value client 'libtmux::transport) transport)))
+      ;; The session the cancelled start had created is gone.
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))

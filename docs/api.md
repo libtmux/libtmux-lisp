@@ -2395,7 +2395,9 @@ Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes it and signals
-PROGRAM-START-FAILED; no step is retried.
+PROGRAM-START-FAILED; no step is retried. A cancellation or a deadline then
+signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the session is
+removed, and PROGRAM-START-FAILED only when that removal failed.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [terminate-program](#terminate-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
 
@@ -3350,7 +3352,8 @@ A program's session was created but the program was not started.
 START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
 in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
-anything was created signals its own condition instead of this one.
+anything was created signals its own condition instead of this one, and so
+does a cancellation or deadline whose session was removed.
 
 See also: [close-program](#close-program-function), [error-cause](#error-cause-function), [error-program](#error-program-function).
 

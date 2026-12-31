@@ -572,6 +572,10 @@ Full program (ASDF loading, entry point):
 - A failure after the session exists signals `program-start-failed`, and a
   session that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
+- A cancellation or a deadline during the start signals `command-cancelled`
+  or `deadline-exceeded` itself once the session is removed, as during a
+  wait. It arrives as the cause of `program-start-failed` only when that
+  removal failed.
 - The owner records the process its start created. When another actor has
   respawned the pane, `wait-program` and `terminate-program` signal
   `program-replaced` instead of reporting or signalling that process.

@@ -329,6 +329,12 @@ that process's even when it exits at once or another actor respawns the pane."
     (labels ((limits () (program-options cancel-token deadline output-limit))
              (fail (condition)
                (handler-case (libtmux:close-program program) (error () nil))
+               ;; With the session removed there is no owner to hand over, so
+               ;; a cancellation or deadline keeps its own type.
+               (when (and (typep condition '(or libtmux:command-cancelled
+                                             libtmux:deadline-exceeded))
+                          (eq :closed (libtmux:program-state program)))
+                 (error condition))
                (error 'libtmux:program-start-failed
                       :program program :cause condition :client client
                       :message (format nil "Cannot start the program: ~A" condition)))
@@ -495,7 +501,8 @@ PROGRAM-CLEANUP-FAILURES."))
 START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
 in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
-anything was created signals its own condition instead of this one.
+anything was created signals its own condition instead of this one, and so
+does a cancellation or deadline whose session was removed.
 See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
 
 (define-condition program-cleanup-failed (cleanup-failed)
@@ -586,7 +593,9 @@ Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes it and signals
-PROGRAM-START-FAILED; no step is retried.
+PROGRAM-START-FAILED; no step is retried. A cancellation or a deadline then
+signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the session is
+removed, and PROGRAM-START-FAILED only when that removal failed.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
 RUN-PROGRAM."
   (check-type client client)
