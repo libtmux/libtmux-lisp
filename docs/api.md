@@ -1857,9 +1857,9 @@ See also: [result-output](#result-output-function), [wait-program](#wait-program
 
 `(result-signal result)`
 
-Return the signal that ended the program, or NIL when it exited. No I/O.
-The value is the signal number tmux reported, or a fresh copy of its name on a
-platform where tmux prints names.
+Return the number of the signal that ended the program, or NIL. No I/O.
+NIL means the program exited. The value is always an integer: 15 after
+TERMINATE-PROGRAM's :TERM and 9 after its :KILL.
 
 See also: [result-exit-status](#result-exit-status-function), [terminate-program](#terminate-program-function).
 

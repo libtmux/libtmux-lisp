@@ -545,8 +545,8 @@ Full program (ASDF loading, entry point):
   with its quoting; a larger one signals `invalid-argument` before a session
   is created.
 - `wait-program` returns a `program-result`. `result-exit-status` is the exit
-  status, or `result-signal` the signal that ended the program; a nonzero
-  status is a result, not a condition.
+  status, or `result-signal` the number of the signal that ended the program,
+  such as 15 after `:term`; a nonzero status is a result, not a condition.
 - `result-output` is the final screen with up to `:history-lines` lines above
   it, as tmux rendered them: standard output and standard error merged, and
   the screen's blank rows kept. `:output-limit` bounds the bytes read, and

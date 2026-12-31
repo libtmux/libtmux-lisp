@@ -52,7 +52,8 @@ LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT."))
 
 (defun parse-program-status (text)
   "Decode *PROGRAM-STATUS-FORMAT*; return dead flag, exit status, signal and PID.
-Tmux prints a signal as a number, or as a name where the platform has one."
+The signal is its number. Tmux prints a name instead where the platform lists
+signal names, and that name is looked up here."
   (let ((fields (uiop:split-string (string-right-trim '(#\Newline) text) :separator "|")))
     (unless (= 4 (length fields))
       (error 'libtmux:decoding-error :message "Tmux did not print the program's pane status"))
@@ -60,7 +61,11 @@ Tmux prints a signal as a number, or as a name where the platform has one."
              (and (plusp (length field)) (every #'digit-char-p field) (parse-integer field))))
       (destructuring-bind (dead status signal pid) fields
         (values (string= dead "1") (digits status)
-                (and (plusp (length signal)) (or (digits signal) signal))
+                (and (plusp (length signal))
+                     (or (digits signal) (signal-number signal)
+                         (error 'libtmux:decoding-error
+                                :message (format nil "Tmux reported the unknown signal ~A"
+                                                 signal))))
                 (digits pid))))))
 
 (defun program-limits (program timeout output-limit)
@@ -605,12 +610,11 @@ See also: RESULT-SIGNAL, WAIT-PROGRAM."
   (slot-value result 'libtmux.internal::exit-status))
 
 (defun result-signal (result)
-  "Return the signal that ended the program, or NIL when it exited. No I/O.
-The value is the signal number tmux reported, or a fresh copy of its name on a
-platform where tmux prints names.
+  "Return the number of the signal that ended the program, or NIL. No I/O.
+NIL means the program exited. The value is always an integer: 15 after
+TERMINATE-PROGRAM's :TERM and 9 after its :KILL.
 See also: RESULT-EXIT-STATUS, TERMINATE-PROGRAM."
-  (let ((signal (slot-value result 'libtmux.internal::signal)))
-    (if (stringp signal) (copy-seq signal) signal)))
+  (slot-value result 'libtmux.internal::signal))
 
 (defun result-output-bytes (result)
   "Return a fresh octet vector of the output tmux rendered. No I/O.

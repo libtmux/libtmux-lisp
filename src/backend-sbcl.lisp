@@ -49,6 +49,18 @@
         (t (error 'libtmux:command-failed
                   :message "Cannot signal the program's process group"))))
 
+(defparameter *signal-numbers*
+  (loop for name in '("HUP" "INT" "QUIT" "ILL" "TRAP" "ABRT" "BUS" "FPE" "KILL" "USR1"
+                      "SEGV" "USR2" "PIPE" "ALRM" "TERM" "CHLD" "CONT" "STOP" "TSTP"
+                      "TTIN" "TTOU" "URG" "XCPU" "XFSZ" "VTALRM" "PROF" "WINCH" "IO" "SYS")
+        for symbol = (find-symbol (concatenate 'string "SIG" name) "SB-POSIX")
+        when (and symbol (boundp symbol)) collect (cons name (symbol-value symbol)))
+  "This platform's signal numbers by name, without the SIG prefix.")
+
+(defun signal-number (name)
+  "Return the number of the signal called NAME in any case, or NIL."
+  (cdr (assoc name *signal-numbers* :test #'string-equal)))
+
 (defun process-descriptor-current-p (fd)
   "True while the process that pidfd FD names has not been reaped."
   (zerop (pidfd-signal fd 0 (sb-sys:int-sap 0) 0)))
