@@ -27,7 +27,7 @@ needed.
 | `send-text`, `send-keys`, `send-prefix` | Pane; command outcome for the send request |
 | `respawn-pane`, `respawn-window` | Physical target; explicit process replacement and optional captured result |
 | `pipe-pane` | Pane; explicit shell source, direction and daemon-owned pipe |
-| [`run-program`](api.md#run-program-function), [`start-program`](api.md#start-program-function) | Selected live daemon; a program in a session of its own, as a result or an owner |
+| [`run-program`](api.md#run-program-function), [`start-program`](api.md#start-program-function) | Selected live daemon on tmux 3.7 or newer; a program in a session of its own, as a result or an owner |
 | [`switch-client`](api.md#switch-client-function) | Captured terminal client and destination session; outcome with optional replacement |
 | [`detach-client`](api.md#detach-client-function), [`refresh-client`](api.md#refresh-client-function), [`suspend-client`](api.md#suspend-client-function), [`lock-client`](api.md#lock-client-function) | Captured terminal client; outcome acknowledging the request |
 | [`lock-session`](api.md#lock-session-function), [`lock-server`](api.md#lock-server-function) | Frontends attached to a captured session or the addressed daemon; request outcome |
@@ -500,7 +500,7 @@ Respawn:
 
 `run-program` runs an executable with literal arguments and returns how it
 ended. `start-program` returns the owner instead, and `with-program` closes
-that owner on every exit.
+that owner on every exit. All three need tmux 3.7 or newer.
 
 Full program (ASDF loading, entry point):
 [program.lisp](../examples/program.lisp).
@@ -523,6 +523,14 @@ Full program (ASDF loading, entry point):
 ```
 <!-- /example -->
 
+- tmux 3.7 is the first release that
+  [looks for unread output on every pane that exits](https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384)
+  ([notes](https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50)).
+- An older daemon signals
+  [`unsupported-capability`](api.md#unsupported-capability-type) before a
+  session is created. Its `error-feature` is `:program-owned`, and the check
+  uses the live daemon's version. This restricts one capability, not the core
+  tmux floor.
 - The program runs in a new detached session with a unique name, in that
   session's one pane. Closing the owner removes that session and nothing else.
   If it was the daemon's last session, tmux's `exit-empty` option then ends
@@ -543,7 +551,7 @@ Full program (ASDF loading, entry point):
   reported. tmux reports a program it cannot execute as exit status 1.
 - Waiting reads the retained pane at intervals that grow from 20 milliseconds
   to one second. Blocking on the exit instead needs tmux 3.8's `wait-for`
-  events; reading the pane works from tmux 3.3a.
+  events.
 - A wait that reaches its `:timeout` signals `deadline-exceeded` and a
   cancelled one `command-cancelled`. Either leaves the program running and the
   owner open. `run-program` closes its owner then, which hangs up the program.
@@ -561,18 +569,9 @@ Full program (ASDF loading, entry point):
   session that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
 - The end of a program's output can be missing when the program exits right
-  after writing, on every tmux release tested (3.3a through 3.8), more often
-  before 3.7. The exit status and signal are exact. A program whose last lines
-  matter should stay alive until they are read, or write them to a file.
-- tmux marks the pane exited when it
-  [collects the program](https://github.com/tmux/tmux/blob/3.3a/server.c#L481-L502)
-  and [closes its terminal](https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327)
-  unless it then sees bytes pending. Through 3.6b it looks for them
-  [only when the pane has a pipe](https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384);
-  [3.7 looks for every pane](https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384)
-  ([notes](https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50)).
-- Before tmux 3.7 `start-program` gives the pane a pipe to `/dev/null` before
-  the program starts. That makes the loss rarer there and does not end it.
+  after writing, on tmux 3.8 too. The exit status and signal are exact. A
+  program whose last lines matter should stay alive until they are read, or
+  write them to a file.
 
 ## Buffers
 

@@ -146,6 +146,7 @@ reads it: [wait on a signal](docs/tutorial.md#drive-an-application-without-polli
 - [`run-program`][api-run-program] runs an executable with literal arguments
   in a session of its own and returns its exit status or signal with bounded
   output; [`with-program`][api-with-program] owns one that is still running.
+  Both need tmux 3.7 or newer.
   [Owned programs](docs/operations.md#owned-programs).
 
 More: [operation contracts](docs/operations.md) ·
@@ -563,7 +564,8 @@ Validates, previews and applies a workspace against an explicit endpoint.
 - **Unreleased.** Load it from a checkout; the API may change.
 - **Platform.** SBCL on Linux x86-64, WSL included.
   [Process requirements](docs/transport.md#supported-process-boundary).
-- **tmux.** 3.3a or newer. [Control connections](docs/control.md) need 3.8.
+- **tmux.** 3.3a or newer. [Owned programs](docs/operations.md#owned-programs)
+  need 3.7 and [control connections](docs/control.md) 3.8.
 - **One operation per client.** Calls block; a second concurrent call signals
   [`client-busy`][api-client-busy].
 - **Closing a client leaves tmux running.**
