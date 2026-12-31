@@ -181,7 +181,8 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :exited (libtmux:program-state program)))
           (is (eq result (libtmux:wait-program program))))))))
 
-(test owned-program-ignores-a-hook-that-fails-and-prints
+(test (owned-program-ignores-a-hook-that-fails-and-prints
+       :suite program-actors-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       ;; Each hook runs for one step of the run. Tmux does the step, prints the
@@ -429,7 +430,8 @@ so a program whose output a test asserts holds on until the test has seen it."
         finally (unless (string= row actual)
                   (error "Pane ~A shows ~S, not ~S" pane actual row))))
 
-(test owned-program-refuses-another-process-in-its-pane
+(test (owned-program-refuses-another-process-in-its-pane
+       :suite program-actors-integration)
   ;; OWNED and REPLACEMENT are what the two processes run, and ROW is what the
   ;; replacement leaves on the pane. Tmux 3.7 prints its process ID as well.
   (loop
@@ -488,7 +490,8 @@ so a program whose output a test asserts holds on until the test has seen it."
                (libtmux:close-program owner)
                (is (eq :closed (libtmux:program-state owner)))))))))
 
-(test owned-program-exit-during-a-read-is-its-own
+(test (owned-program-exit-during-a-read-is-its-own
+       :suite program-actors-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       (libtmux:with-program (owner client '("/bin/sh" "-c" "read -r _; exit 7"))
@@ -507,7 +510,8 @@ so a program whose output a test asserts holds on until the test has seen it."
                                  do (sleep 1/20)))))
           (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
 
-(test owned-program-terminates-after-its-pane-was-respawned
+(test (owned-program-terminates-after-its-pane-was-respawned
+       :suite program-actors-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       ;; The program ignores the hangup that a respawn of its pane sends.
@@ -567,7 +571,8 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (null (libtmux:result-exit-status result)))
           (is (eql 15 (libtmux:result-signal result))))))))
 
-(test owned-program-close-removes-its-pane-and-nothing-else
+(test (owned-program-close-removes-its-pane-and-nothing-else
+       :suite program-actors-integration)
   ;; Each arrangement is another actor's doing while the program runs. TMUX runs
   ;; a command, PANE and NAME are the owned pane's ID and its session's name.
   (loop
@@ -619,7 +624,8 @@ so a program whose output a test asserts holds on until the test has seen it."
                      label others left))
                (is (search "fixture" (fixture-sessions fixture)))))))))
 
-(test owned-program-close-needs-the-daemon-that-holds-its-pane
+(test (owned-program-close-needs-the-daemon-that-holds-its-pane
+       :suite program-actors-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
@@ -721,7 +727,8 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :closed (libtmux:program-state (libtmux:error-program condition))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
-(test owned-program-output-that-is-gone-keeps-the-exit-status
+(test (owned-program-output-that-is-gone-keeps-the-exit-status
+       :suite program-actors-integration)
   ;; Another actor runs COMMAND after the wait has read the exit and before it
   ;; reads the output.
   (loop

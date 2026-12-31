@@ -53,6 +53,7 @@
 (def-suite workspace-public-integration :description "Public owned acquisition, preview and application require isolated live tmux fixtures.")
 (def-suite control-integration)
 (def-suite program-integration :description "Owned programs require isolated live tmux fixtures.")
+(def-suite program-actors-integration :description "Other actors on an owned program's pane require live tmux fixtures.")
 (def-suite configuration-integration)
 
 (defun run-suite (name)
@@ -73,6 +74,7 @@
           (:workspace-public-integration 'workspace-public-integration)
           (:control-integration 'control-integration)
           (:program-integration 'program-integration)
+          (:program-actors-integration 'program-actors-integration)
           (:configuration-integration 'configuration-integration)
           (:workspace 'workspace)
           (:integration 'integration))))
