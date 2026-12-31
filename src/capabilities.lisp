@@ -18,7 +18,6 @@
             "libtmux:close-program" "libtmux:run-program" "libtmux:with-program")
      :commands ((:name "new-session" :flags ("-d" "-F" "-P" "-s"))
                 (:name "set-option" :flags ("-p"))
-                (:name "pipe-pane" :flags ("-O"))
                 (:name "respawn-pane" :flags ("-k"))
                 (:name "display-message" :flags ("-p"))
                 (:name "capture-pane" :flags ("-J" "-p" "-S"))

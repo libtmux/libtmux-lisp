@@ -69,12 +69,6 @@
           ]
         },
         {
-          "command": "pipe-pane",
-          "flags": [
-            "-O"
-          ]
-        },
-        {
           "command": "respawn-pane",
           "flags": [
             "-k"
