@@ -206,6 +206,15 @@
             (padding (make-string 60 :initial-element #\.)))
         (libtmux:with-program (program client (list "/bin/sh" "-c" lines "sh" padding)
                                        :height 10)
+          ;; Before tmux 3.7 only a pane with a pipe keeps its last output.
+          (is (equal (if (libtmux.internal::version-at-least-p
+                          (libtmux:tmux-version client)
+                          libtmux.internal::*unread-output-kept-from*)
+                         "0" "1")
+                     (string-trim '(#\Newline)
+                                  (fixture-ok fixture "display-message" "-p" "-t"
+                                              (libtmux:id (libtmux:program-pane program))
+                                              "#{pane_pipe}"))))
           ;; About 100,000 bytes of history exceed this byte bound; the owner
           ;; stays usable, and a narrower read succeeds.
           (signals libtmux:output-limit-exceeded
