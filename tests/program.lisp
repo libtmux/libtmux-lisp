@@ -84,6 +84,14 @@ so a program whose output a test asserts holds on until the test has seen it."
       (error "~S never reached the program's screen" text))
     (libtmux:send-keys client pane '("Enter"))))
 
+(defun release-until-ready (client program)
+  "Wait until PROGRAM has printed ready, so its traps are in place."
+  (unless (loop repeat 100
+                thereis (search "ready" (libtmux:capture-pane
+                                         client (libtmux:program-pane program)))
+                do (sleep 1/20))
+    (error "The program never printed ready")))
+
 (test owned-program-reports-exit-status-and-signal
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -452,3 +460,42 @@ so a program whose output a test asserts holds on until the test has seen it."
             (is (equalp #() (libtmux:result-output-bytes result))))
           (is (eq :closed (libtmux:program-state (libtmux:error-program condition))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test owned-program-wait-is-cancelled-from-another-thread
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (libtmux:with-program (owner client '("/bin/sleep" "1000"))
+        (let* ((token (libtmux:make-cancellation-token))
+               (thread (sb-thread:make-thread
+                        (lambda () (sleep 1/2) (libtmux:cancel token))))
+               (start (get-internal-real-time)))
+          (signals libtmux:command-cancelled
+            (libtmux:wait-program owner :cancel-token token :timeout 25))
+          (sb-thread:join-thread thread)
+          ;; The cancellation ended the wait, not its deadline.
+          (is (< (- (get-internal-real-time) start)
+                 (* 20 internal-time-units-per-second)))
+          (is (eq :running (libtmux:program-state owner))))))))
+
+(test owned-program-kill-ends-a-program-that-ignores-term
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (libtmux:with-program
+          (owner client '("/bin/sh" "-c" "trap '' TERM; echo ready; read -r _"))
+        (release-until-ready client owner)
+        (is (eq t (libtmux:terminate-program owner)))
+        (signals libtmux:deadline-exceeded (libtmux:wait-program owner :timeout 1))
+        (is (eq t (libtmux:terminate-program owner :signal :kill)))
+        (is (eql 9 (libtmux:result-signal (libtmux:wait-program owner :timeout 10))))))))
+
+(test owned-program-environment-adds-to-the-inherited-one
+  (with-tmux-fixture (fixture)
+    (fixture-ok fixture "set-environment" "-g" "LIBTMUX_INHERITED" "from the daemon")
+    (with-owned-program-client (client fixture)
+      (libtmux:with-program
+          (owner client '("/bin/sh" "-c"
+                          "printf '[%s][%s]\\n' \"$LIBTMUX_INHERITED\" \"$LIBTMUX_GIVEN\"; read -r _")
+                 :environment '(("LIBTMUX_GIVEN" . "a b;$HOME")))
+        (release-after-output client owner "]")
+        (is (search "[from the daemon][a b;$HOME]"
+                    (libtmux:result-output (libtmux:wait-program owner))))))))
