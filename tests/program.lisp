@@ -23,6 +23,18 @@
 (defun fixture-panes (fixture)
   (fixture-ok fixture "list-panes" "-a" "-F" "#{session_name} #{pane_id}"))
 
+(defun fixture-processes (fixture &key except)
+  "Return each pane's ID and process ID once, without the pane EXCEPT names."
+  (remove-if (lambda (row) (and except (uiop:string-prefix-p (format nil "~A " except) row)))
+             (sort (remove-duplicates
+                    (uiop:split-string
+                     (string-right-trim '(#\Newline)
+                                        (fixture-ok fixture "list-panes" "-a" "-F"
+                                                    "#{pane_id} #{pane_pid}"))
+                     :separator '(#\Newline))
+                    :test #'string=)
+                   #'string<)))
+
 (defun fixture-sessions (fixture)
   (fixture-ok fixture "list-sessions" "-F" "#{session_id} #{session_name}"))
 
@@ -349,7 +361,7 @@ so a program whose output a test asserts holds on until the test has seen it."
               ;; That process is still running in the session, untouched.
               (is (equal other (process)))
               (is (eq :running (libtmux:program-state owner))))))
-        ;; Once the pane is gone, so is the session, and the owner closes.
+        ;; Once the pane is gone the owner closes.
         (fixture-ok fixture "kill-pane" "-t" pane)
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
@@ -374,15 +386,82 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (null (libtmux:result-exit-status result)))
           (is (eql 15 (libtmux:result-signal result))))))))
 
-(test owned-program-close-removes-a-renamed-session
+(test owned-program-close-removes-its-pane-and-nothing-else
+  ;; Each arrangement is another actor's doing while the program runs. TMUX runs
+  ;; a command, PANE and NAME are the owned pane's ID and its session's name.
+  (loop
+    for (label . arrange)
+      in (list
+          (cons "a window opened in the owned session"
+                (lambda (tmux pane name)
+                  (declare (ignore pane))
+                  (funcall tmux "new-window" "-d" "-t" (format nil "~A:" name)
+                           "/bin/sleep" "2000")))
+          (cons "his pane swapped with the owned one"
+                (lambda (tmux pane name)
+                  (declare (ignore name))
+                  ;; Another window keeps his session: tmux ends one that is
+                  ;; left with the owned pane alone.
+                  (funcall tmux "new-window" "-d" "-t" "fixture:" "/bin/sleep" "2000")
+                  (funcall tmux "swap-pane" "-d" "-s" "%0" "-t" pane)))
+          (cons "the owned pane joined to his window"
+                (lambda (tmux pane name)
+                  (declare (ignore name))
+                  (funcall tmux "join-pane" "-d" "-s" pane "-t" "%0")))
+          (cons "the owned window linked into his session"
+                (lambda (tmux pane name)
+                  (declare (ignore name))
+                  (funcall tmux "link-window" "-d" "-s" pane "-t" "fixture:")))
+          (cons "a grouped session with a window of its own"
+                (lambda (tmux pane name)
+                  (declare (ignore pane))
+                  (funcall tmux "new-session" "-d" "-t" name "-s" "grouped")
+                  (funcall tmux "new-window" "-d" "-t" "grouped:" "/bin/sleep" "2000")))
+          (cons "the owned session renamed and its old name taken"
+                (lambda (tmux pane name)
+                  (funcall tmux "rename-session" "-t" pane "renamed")
+                  (funcall tmux "new-session" "-d" "-s" name "/bin/sleep" "2000"))))
+    do (with-tmux-fixture (fixture)
+         (with-owned-program-client (client fixture)
+           (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
+                  (pane (libtmux:id (libtmux:program-pane owner))))
+             (funcall arrange
+                      (lambda (&rest arguments) (apply #'fixture-ok fixture arguments))
+                      pane (slot-value owner 'libtmux.internal::name))
+             ;; A new client generation refuses the owner's capture of its pane.
+             (libtmux.internal::invalidate-client-generation client)
+             (let ((others (fixture-processes fixture :except pane)))
+               (libtmux:close-program owner)
+               (is (eq :closed (libtmux:program-state owner)) "~A: not closed" label)
+               (let ((left (fixture-processes fixture)))
+                 (is (equal others left) "~A: expected ~S after the close, found ~S"
+                     label others left))
+               (is (search "fixture" (fixture-sessions fixture)))))))))
+
+(test owned-program-close-needs-the-daemon-that-holds-its-pane
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let ((owner (libtmux:start-program client '("/bin/sleep" "1000"))))
-        ;; Another actor renames the session, and the client starts a new
-        ;; generation, which refuses the owner's capture of it.
-        (fixture-ok fixture "rename-session" "-t"
-                    (libtmux:id (libtmux:program-pane owner)) "renamed")
-        (libtmux.internal::invalidate-client-generation client)
+      (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
+             (pane (libtmux:id (libtmux:program-pane owner)))
+             (socket (fixture-socket fixture))
+             (aside (concatenate 'string socket ".aside")))
+        ;; Another daemon takes over the socket path. It has a pane with the
+        ;; owner's ID, and the owner's own daemon still runs.
+        (sb-posix:rename socket aside)
+        (unwind-protect
+             (progn
+               (fixture-ok fixture "new-session" "-d" "-s" "other" "/bin/cat")
+               (loop until (search pane (fixture-panes fixture))
+                     do (fixture-ok fixture "new-window" "-d" "-t" "other:" "/bin/cat"))
+               (let ((others (fixture-processes fixture)))
+                 (handler-case (progn (libtmux:close-program owner)
+                                      (fail "Another daemon's answer closed the owner"))
+                   (libtmux:program-cleanup-failed (condition)
+                     (is (typep (libtmux:error-cause condition) 'libtmux:stale-target))))
+                 (is (eq :running (libtmux:program-state owner)))
+                 (is (equal others (fixture-processes fixture)))))
+          (fixture-command fixture "kill-server")
+          (sb-posix:rename aside socket))
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))

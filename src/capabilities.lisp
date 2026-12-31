@@ -21,7 +21,7 @@
                 (:name "respawn-pane" :flags ("-k"))
                 (:name "display-message" :flags ("-p"))
                 (:name "capture-pane" :flags ("-J" "-p" "-S"))
-                (:name "kill-session"))))
+                (:name "kill-pane"))))
   "Features whose tmux release this library checks, in manifest order.
 The keyword names the feature in a refusal; lowercased, it is the feature's ID
 in capabilities.json. tools/documentation.lisp generates that file from here.")

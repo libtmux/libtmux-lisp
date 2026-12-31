@@ -89,7 +89,7 @@
           ]
         },
         {
-          "command": "kill-session"
+          "command": "kill-pane"
         }
       ]
     }

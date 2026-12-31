@@ -532,14 +532,18 @@ Full program (ASDF loading, entry point):
   uses the live daemon's version. This restricts one capability, not the core
   tmux floor.
 - The program runs in a new detached session with a unique name, in that
-  session's one pane. Closing the owner removes that session and nothing else.
-  If it was the daemon's last session, tmux's `exit-empty` option then ends
-  the daemon, as for any last session.
-- The owner finds its session again when the client has started a new
-  generation, for example after another operation was interrupted.
-  `program-pane` then returns the new capture. It looks for that name, and on
-  the daemon that created the session for its tmux ID, so a session another
-  actor renamed is still found and removed.
+  session's one pane. Closing the owner removes that pane. With it, tmux
+  removes a window that held nothing else, and a session that held nothing but
+  that window; if it was the daemon's last session, tmux's `exit-empty` option
+  then ends the daemon.
+- Every other pane, window and session stays. A session another actor opened a
+  window in keeps that window and its `libtmux-program-` name.
+- The owner finds its pane by its tmux ID on the daemon that created it, in
+  whatever window or session another actor has moved it to, and
+  `program-pane` then returns the new capture. `close-program` marks the owner
+  closed only once that pane is gone. A client that reaches another daemon at
+  the same socket cannot tell, so the close then signals
+  `program-cleanup-failed`.
 - The program starts with the environment tmux gives every new pane: the
   daemon's global environment and the session's, with `TERM`, `TMUX` and
   `TMUX_PANE` set by tmux. `:environment` adds names or replaces their values
@@ -594,16 +598,16 @@ Full program (ASDF loading, entry point):
   that ignores the hangup can outlive its pane; terminate it first when that
   matters.
 - A failure after the session exists signals `program-start-failed`, and a
-  session that cannot be removed `program-cleanup-failed`. Both carry the
+  pane that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
 - A cancellation or a deadline during the start signals `command-cancelled`
-  or `deadline-exceeded` itself once the session is removed, as during a
+  or `deadline-exceeded` itself once the pane is removed, as during a
   wait. It arrives as the cause of `program-start-failed` only when that
   removal failed.
 - The owner records the process its start created. When another actor has
   respawned the pane, `wait-program` and `terminate-program` signal
   `program-replaced` instead of reporting or signalling that process.
-  `close-program` then leaves the session and signals
+  `close-program` then leaves the pane and signals
   `program-cleanup-failed` with `program-replaced` as its cause; remove the
   pane with `kill-pane` to end that process, and close again.
 - tmux 3.8 and newer print no process ID for a pane that has exited, so there
@@ -612,8 +616,9 @@ Full program (ASDF loading, entry point):
   daemon, with the pane kept after the program exits. These sessions are named
   `libtmux-program-` and 32 hexadecimal digits. To sweep them, take the
   sessions from `fetch-sessions` whose `name` starts with that prefix and
-  pass each to `kill-session`. The prefix does not say which process started
-  a session, so sweep only a daemon whose owned programs are all yours to end.
+  pass each to `kill-session`, which also ends every window another actor
+  opened there. The prefix does not say which process started a session, so
+  sweep only a daemon whose owned programs are all yours to end.
 - The end of a program's output can be missing when the program exits right
   after writing, on tmux 3.8 too. The exit status and signal are exact. A
   program whose last lines matter should stay alive until they are read, or

@@ -1,7 +1,8 @@
 (in-package #:libtmux.internal)
 
 (defparameter *program-placeholder* '("/bin/sh" "-c" "read -r _")
-  "Holds the new pane open until its options are set and the program replaces it.")
+  "Holds the new pane open until its options are set and the program replaces it.
+The owner's name follows as one more argument, which the shell ignores.")
 
 (defparameter *program-status-format*
   "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}")
@@ -10,7 +11,6 @@
   ((lock :initform (make-lock "owned program"))
    (client :initarg :client)
    (name :initarg :name)
-   (session :initform nil)
    (pane :initform nil)
    (daemon :initform nil)
    (daemon-pid :initform nil)
@@ -20,8 +20,10 @@
    (result :initform nil)
    (cleanup-failures :initform nil))
   (:documentation "A program this library started in a tmux session of its own.
-START-PROGRAM creates the session and its one pane; CLOSE-PROGRAM or
-WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
+START-PROGRAM creates the session with one pane, which the program runs in.
+CLOSE-PROGRAM or WITH-PROGRAM removes that pane, wherever another actor may
+have moved it. Tmux removes a window or session that held nothing else with it;
+every other pane, window and session stays. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease: use an
 owner from one thread at a time, since a call that lands during another
 thread's read of tmux signals CLIENT-BUSY.
@@ -81,39 +83,29 @@ signal names, and that name is looked up here."
   (list :cancel-token token :timeout (max 0 (- deadline (monotonic-seconds)))
         :output-limit output-limit))
 
-(defun adopt-program-session (program session)
-  "Record a fresh capture of the session and of the pane the program runs in."
-  (let* ((known (slot-value program 'pane))
-         (pane (loop for window across (libtmux:windows session)
-                     thereis (find-if (lambda (pane)
-                                        (or (null known)
-                                            (equal (libtmux:id known) (libtmux:id pane))))
-                                      (libtmux:panes window)))))
-    (call-with-program-lock
-     program
-     (lambda ()
-       (setf (slot-value program 'session) session)
-       (when pane (setf (slot-value program 'pane) pane))))
-    t))
-
 (defun refresh-program (program options)
-  "Capture the owner's session again; return true when it still exists.
-The session is found by the unique name this owner gave it, or by its tmux ID,
-which a rename keeps, when the capture comes from the daemon that created it.
-Another daemon numbers its own sessions and holds nothing of this owner."
+  "Capture the owner's pane again; return NIL when it no longer exists.
+Its tmux ID names it in whatever window and session it is now. Until the start
+has seen that ID, the owner's unique name in the placeholder's command does.
+Only the daemon that created the pane can say that it is gone: a client that
+now reaches another one signals STALE-TARGET."
   (let* ((client (slot-value program 'client))
-         (known (slot-value program 'session))
-         (sessions (apply #'libtmux:fetch-sessions client options))
-         (witness (slot-value client 'libtmux::witness))
-         (same-daemon (and known witness
-                           (eql (slot-value program 'daemon-pid) (server-witness-pid witness))
-                           (not (program-daemon-gone-p program))))
-         (session (find-if (lambda (session)
-                             (or (equal (slot-value program 'name) (libtmux:name session))
-                                 (and same-daemon
-                                      (equal (libtmux:id known) (libtmux:id session)))))
-                           sessions)))
-    (and session (adopt-program-session program session))))
+         (known (slot-value program 'pane))
+         (panes (apply #'libtmux:fetch-panes client options)))
+    (unless (eql (slot-value program 'daemon-pid)
+                 (server-witness-pid (slot-value client 'libtmux::witness)))
+      (error 'libtmux:stale-target :client client :target known
+             :message "The client now reaches another tmux daemon than the program's"))
+    (let ((pane (find-if (lambda (pane)
+                           (if known
+                               (equal (libtmux:id known) (libtmux:id pane))
+                               (search (slot-value program 'name)
+                                       (libtmux:field-value pane :pane/start-command))))
+                         panes)))
+      (when pane
+        (call-with-program-lock
+         program (lambda () (setf (slot-value program 'pane) pane)))
+        t))))
 
 (defun call-with-current-program (program token deadline output-limit function)
   "Call FUNCTION with step options; after a stale capture, refresh and retry once.
@@ -229,7 +221,7 @@ named DAEMON as its parent, so the descriptor is not for a reused ID."
           (t (close-descriptor fd) nil))))
 
 (defun program-daemon-gone-p (program &optional (seconds 0))
-  "True once the daemon that held PROGRAM's session has exited, taking it along.
+  "True once the daemon that held PROGRAM's pane has exited, taking it along.
 Waits up to SECONDS for that exit."
   (call-with-program-lock
    program
@@ -254,26 +246,26 @@ Waits up to SECONDS for that exit."
         (handler-case
             (unless (program-daemon-gone-p program)
               (flet ((options () (program-options nil deadline output-limit))
-                     (remove-session (options)
+                     (remove-pane (options)
                        (call-with-program-process
                         program
                         (lambda ()
-                          (apply #'libtmux:kill-session client
-                                 (slot-value program 'session) options)))))
-                (when (or (slot-value program 'session) (refresh-program program (options)))
-                  (handler-case (remove-session (options))
-                    ;; A refused capture says nothing about the session. Only
-                    ;; a fresh capture without it shows that it is gone.
+                          (apply #'libtmux:kill-pane client
+                                 (slot-value program 'pane) options)))))
+                (when (or (slot-value program 'pane) (refresh-program program (options)))
+                  (handler-case (remove-pane (options))
+                    ;; A refused capture says nothing about the pane. Only a
+                    ;; fresh capture without it shows that it is gone.
                     (libtmux:stale-target ()
                       (when (refresh-program program (options))
-                        (remove-session (options))))))))
+                        (remove-pane (options))))))))
           (error (condition)
             ;; A daemon that exited meanwhile left nothing to remove.
             (unless (program-daemon-gone-p program)
               (record-program-cleanup-failure program condition)
               (error 'libtmux:program-cleanup-failed
                      :resource program :cause condition :client client
-                     :message (format nil "Cannot remove the program's session: ~A"
+                     :message (format nil "Cannot remove the program's pane: ~A"
                                       condition)))))
         (retire-program program :closed))))
   (values))
@@ -301,7 +293,7 @@ is reported through the cleanup condition, which carries both."
                          (error 'libtmux:program-cleanup-failed
                                 :resource program :cause primary
                                 :client (slot-value program 'client)
-                                :message (format nil "The run failed and its session remains: ~A"
+                                :message (format nil "The run failed and its pane remains: ~A"
                                                  primary))))
                      (error primary)))))
            (setf settled t)
@@ -355,17 +347,20 @@ that process's even when it exits at once or another actor respawns the pane."
                    :client client
                    :name (format nil "libtmux-program-~32,'0X"
                                  (random (ash 1 128) (make-random-state t)))))
-         (creation (append (list "new-session" "-d" "-P" "-F" "#{session_id}"
+         (creation (append (list "new-session" "-d" "-P" "-F" "#{pane_id}"
                                  "-s" (slot-value program 'name))
                            (when width (list "-x" (integer-argument width 1 65535 "Width")))
                            (when height (list "-y" (integer-argument height 1 65535 "Height")))
-                           (creation-options cwd nil *program-placeholder* nil t nil)))
+                           (creation-options cwd nil
+                                             (append *program-placeholder*
+                                                     (list (slot-value program 'name)))
+                                             nil t nil)))
          (deadline (+ (monotonic-seconds) timeout))
          (daemon nil))
     (labels ((limits () (program-options cancel-token deadline output-limit))
              (fail (condition)
                (handler-case (libtmux:close-program program) (error () nil))
-               ;; With the session removed there is no owner to hand over, so
+               ;; With the pane removed there is no owner to hand over, so
                ;; a cancellation or deadline keeps its own type.
                (when (and (typep condition '(or libtmux:command-cancelled
                                              libtmux:deadline-exceeded))
@@ -396,21 +391,20 @@ that process's even when it exits at once or another actor respawns the pane."
                                           (slot-value program 'daemon)
                                           (witness-descriptor witness)))))
                            (apply #'perform-command client nil creation
-                                  :observe (observe-created :session) (limits)))
+                                  :observe (observe-created :pane) (limits)))
                        (libtmux:libtmux-error (condition)
                          (setf settled t)
                          ;; A refusal before dispatch created nothing to own.
                          (cond ((dispatched-p condition) (fail condition))
                                (t (retire-program program :closed) (error condition)))))))
                (handler-case
-                   (let* ((session (libtmux:outcome-value outcome))
-                          (pane (and (if session
-                                         (adopt-program-session program session)
-                                         (refresh-program program (limits)))
-                                     (slot-value program 'pane))))
+                   (let ((pane (or (setf (slot-value program 'pane)
+                                         (libtmux:outcome-value outcome))
+                                   (and (refresh-program program (limits))
+                                        (slot-value program 'pane)))))
                      (unless pane
                        (error 'libtmux:stale-target :client client :outcome outcome
-                              :message "The program's session is gone"))
+                              :message "The program's pane is gone"))
                      ;; Retention precedes the program, so no exit can be missed;
                      ;; an empty format keeps tmux's notice out of the output.
                      (dolist (option '(("remain-on-exit" "on") ("remain-on-exit-format" "")))
@@ -559,16 +553,16 @@ See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, RESULT-EXIT-STATUS, RESULT-SIGNAL."))
 (define-condition program-start-failed (libtmux-error)
   ((program :initarg :program :reader error-program))
   (:documentation "A program's session was created but the program was not started.
-START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
+START-PROGRAM tries to remove the new pane before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
 in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
 anything was created signals its own condition instead of this one, and so
-does a cancellation or deadline whose session was removed.
+does a cancellation or deadline whose pane was removed.
 See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
 
 (define-condition program-cleanup-failed (cleanup-failed)
   ((resource :initarg :resource :reader error-program))
-  (:documentation "An owned program's session could not be removed; retry is safe.
+  (:documentation "An owned program's pane could not be removed; retry is safe.
 ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 See also: ERROR-PROGRAM, PROGRAM-CLEANUP-FAILURES, CLOSE-PROGRAM."))
@@ -588,7 +582,7 @@ See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
   (:documentation "An owned program's pane holds a process its start did not create.
 Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
 instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
-session and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
+pane and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
 the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
 ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
 pane that has exited, so there a replacement that has itself exited is not
@@ -598,7 +592,7 @@ See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 (defun program-state (program)
   "Return PROGRAM's last observed lifecycle state without I/O.
 :RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
-a result, and :CLOSED that the session was removed.
+a result, and :CLOSED that the program's pane is gone.
 See also: WAIT-PROGRAM, CLOSE-PROGRAM."
   (libtmux.internal::call-with-program-lock
    program (lambda () (slot-value program 'libtmux.internal::state))))
@@ -665,10 +659,10 @@ here.
 Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
-created. A failure after the session exists removes it and signals
+created. A failure after the session exists removes its pane and signals
 PROGRAM-START-FAILED; no step is retried. A cancellation or a deadline then
-signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the session is
-removed, and PROGRAM-START-FAILED only when that removal failed.
+signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the pane is removed,
+and PROGRAM-START-FAILED only when that removal failed.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
 RUN-PROGRAM."
   (check-type client client)
@@ -717,16 +711,21 @@ See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL, PROGRAM-REPLACED."
    program signal cancel-token timeout output-limit))
 
 (defun close-program (program &key timeout)
-  "Remove the session PROGRAM's start created; return no values.
-Only that session and its pane are removed; every other session, window and
-pane stays. A program still running loses its terminal, which hangs up its
-foreground process group; one that ignores the hangup can outlive its pane, so
-use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
-session that a fresh capture no longer lists counts as removed. A session
-another actor renamed is still found and removed. TIMEOUT, by default the
-client's, is one deadline for the removal. Failure signals
-PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
-still be open.
+  "Remove the pane PROGRAM's start created; return no values.
+The pane is found by its tmux ID on the daemon that created it, so moving it to
+another window or session, or renaming its session, does not hide it. With the
+pane, tmux removes a window that held nothing else, and a session that held
+nothing but that window. Every other pane, window and session stays, also one
+another actor opened in the session the start created, which then stays too.
+A program still running loses its terminal, which hangs up its foreground
+process group; one that ignores the hangup can outlive its pane, so use
+TERMINATE-PROGRAM first when that matters.
+
+PROGRAM is closed only once its pane is gone: removed here, missing from a
+fresh capture of its daemon, or taken along by a daemon that exited. Idempotent
+after that. TIMEOUT, by default the client's, is one deadline for the removal.
+Failure signals PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the
+client must still be open and reach the same daemon.
 See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM."
   (check-type program program)
   (libtmux.internal::close-owned-program program timeout))
@@ -738,13 +737,13 @@ Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
 Needs tmux 3.7 or newer; START-PROGRAM refuses an older daemon before a session
 is created. TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was
 given, is one deadline for starting and waiting, so a longer program needs a
-larger one; the cleanup that follows has its own bound. A nonzero exit status is a
-result. On a deadline, a cancellation or any other failure the session is
+larger one; the cleanup that follows has its own bound. A nonzero exit status is
+a result. On a deadline, a cancellation or any other failure the pane is
 removed, which hangs up a program that is still running, and the failure is
 signalled. Output over OUTPUT-LIMIT is such a failure; its
-PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
-with the original failure as ERROR-CAUSE and the cleanup's in
-PROGRAM-CLEANUP-FAILURES.
+PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
+that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
+original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
 See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."
   (check-type client client)
   (let* ((timeout (or timeout (slot-value client 'timeout)))

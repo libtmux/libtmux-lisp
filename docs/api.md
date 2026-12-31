@@ -406,16 +406,21 @@ Applicable first argument types: [client](#client-type).
 
 `(close-program program &key timeout)`
 
-Remove the session PROGRAM's start created; return no values.
-Only that session and its pane are removed; every other session, window and
-pane stays. A program still running loses its terminal, which hangs up its
-foreground process group; one that ignores the hangup can outlive its pane, so
-use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
-session that a fresh capture no longer lists counts as removed. A session
-another actor renamed is still found and removed. TIMEOUT, by default the
-client's, is one deadline for the removal. Failure signals
-PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
-still be open.
+Remove the pane PROGRAM's start created; return no values.
+The pane is found by its tmux ID on the daemon that created it, so moving it to
+another window or session, or renaming its session, does not hide it. With the
+pane, tmux removes a window that held nothing else, and a session that held
+nothing but that window. Every other pane, window and session stays, also one
+another actor opened in the session the start created, which then stays too.
+A program still running loses its terminal, which hangs up its foreground
+process group; one that ignores the hangup can outlive its pane, so use
+TERMINATE-PROGRAM first when that matters.
+
+PROGRAM is closed only once its pane is gone: removed here, missing from a
+fresh capture of its daemon, or taken along by a daemon that exited. Idempotent
+after that. TIMEOUT, by default the client's, is one deadline for the removal.
+Failure signals PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the
+client must still be open and reach the same daemon.
 
 See also: [program-cleanup-failures](#program-cleanup-failures-function), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
 
@@ -1658,7 +1663,7 @@ See also: [capture-pane](#capture-pane-function), [refresh](#refresh-function), 
 
 Return PROGRAM's last observed lifecycle state without I/O.
 :RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
-a result, and :CLOSED that the session was removed.
+a result, and :CLOSED that the program's pane is gone.
 
 See also: [close-program](#close-program-function), [wait-program](#wait-program-function).
 
@@ -1903,13 +1908,13 @@ Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
 Needs tmux 3.7 or newer; START-PROGRAM refuses an older daemon before a session
 is created. TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was
 given, is one deadline for starting and waiting, so a longer program needs a
-larger one; the cleanup that follows has its own bound. A nonzero exit status is a
-result. On a deadline, a cancellation or any other failure the session is
+larger one; the cleanup that follows has its own bound. A nonzero exit status is
+a result. On a deadline, a cancellation or any other failure the pane is
 removed, which hangs up a program that is still running, and the failure is
 signalled. Output over OUTPUT-LIMIT is such a failure; its
-PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
-with the original failure as ERROR-CAUSE and the cleanup's in
-PROGRAM-CLEANUP-FAILURES.
+PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
+that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
+original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
 
 See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
 
@@ -2416,10 +2421,10 @@ here.
 Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
-created. A failure after the session exists removes it and signals
+created. A failure after the session exists removes its pane and signals
 PROGRAM-START-FAILED; no step is retried. A cancellation or a deadline then
-signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the session is
-removed, and PROGRAM-START-FAILED only when that removal failed.
+signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the pane is removed,
+and PROGRAM-START-FAILED only when that removal failed.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [terminate-program](#terminate-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
 
@@ -2885,7 +2890,7 @@ never does.
 
 **Running programs.** `libtmux:run-program` runs an executable with literal
 arguments in a session of its own, returns its exit status or signal with the
-output tmux rendered, and removes that session. `libtmux:start-program`
+output tmux rendered, and removes the pane it ran in. `libtmux:start-program`
 returns the owner instead, for `libtmux:wait-program`,
 `libtmux:terminate-program` and `libtmux:close-program`, and
 `libtmux:with-program` closes it on every exit. These need tmux 3.7 or newer.
@@ -3306,8 +3311,10 @@ Direct supertypes: [entity](#entity-type).
 ### program
 
 A program this library started in a tmux session of its own.
-START-PROGRAM creates the session and its one pane; CLOSE-PROGRAM or
-WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
+START-PROGRAM creates the session with one pane, which the program runs in.
+CLOSE-PROGRAM or WITH-PROGRAM removes that pane, wherever another actor may
+have moved it. Tmux removes a window or session that held nothing else with it;
+every other pane, window and session stays. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease: use an
 owner from one thread at a time, since a call that lands during another
 thread's read of tmux signals CLIENT-BUSY.
@@ -3327,7 +3334,7 @@ Direct supertypes: `standard-object`.
 
 ### program-cleanup-failed
 
-An owned program's session could not be removed; retry is safe.
+An owned program's pane could not be removed; retry is safe.
 ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 
@@ -3360,7 +3367,7 @@ Direct supertypes: [output-limit-exceeded](#output-limit-exceeded-type).
 An owned program's pane holds a process its start did not create.
 Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
 instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
-session and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
+pane and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
 the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
 ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
 pane that has exited, so there a replacement that has itself exited is not
@@ -3393,11 +3400,11 @@ Direct supertypes: `standard-object`.
 ### program-start-failed
 
 A program's session was created but the program was not started.
-START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
+START-PROGRAM tries to remove the new pane before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
 in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
 anything was created signals its own condition instead of this one, and so
-does a cancellation or deadline whose session was removed.
+does a cancellation or deadline whose pane was removed.
 
 See also: [close-program](#close-program-function), [error-cause](#error-cause-function), [error-program](#error-program-function).
 
