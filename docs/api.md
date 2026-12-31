@@ -2427,8 +2427,9 @@ TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
 I/O. Arguments are checked before any effect, and so is the size of the tmux
 command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
 quoting signals INVALID-ARGUMENT and creates nothing.
-Tmux reports a program it cannot execute as exit status 1, not as an error
-here.
+A program that cannot be executed is a result with an exit status, not an error
+here: 127 when a one-element ARGV names no file and 126 when that file cannot
+be executed, which a shell reports, and 1 from tmux for a longer ARGV.
 
 Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below

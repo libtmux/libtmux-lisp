@@ -566,7 +566,11 @@ Full program (ASDF loading, entry point):
   empty output. After `wait-program` the owner stays open for a read with
   fewer `:history-lines`; `run-program` has closed its owner by then.
 - The pane outlives its process, so a program that exits at once is still
-  reported. tmux reports a program it cannot execute as exit status 1.
+  reported.
+- A program that cannot be executed is a result too. A one-element command
+  ends with 127 when it names no file and 126 when that file cannot be
+  executed, because a shell executes it. tmux executes a longer one itself and
+  reports 1.
 - Waiting reads the retained pane at intervals that grow from 20 milliseconds
   to one second. Each read takes a fresh snapshot of the server and then runs
   its command, six `tmux` launches in all, so a wait costs more on a larger

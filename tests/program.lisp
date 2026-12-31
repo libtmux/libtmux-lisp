@@ -181,6 +181,16 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :exited (libtmux:program-state program)))
           (is (eq result (libtmux:wait-program program))))))))
 
+(test owned-program-that-cannot-be-executed-has-an-exit-status
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (loop for (argv status) in '((("/nonexistent/program") 127)
+                                   (("/dev/null") 126)
+                                   (("/nonexistent/program" "argument") 1)
+                                   (("/dev/null" "argument") 1))
+            do (is (eql status (libtmux:result-exit-status
+                                (libtmux:run-program client argv))))))))
+
 (test owned-program-pane-takes-input
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
