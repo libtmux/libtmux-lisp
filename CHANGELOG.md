@@ -53,16 +53,23 @@
 - Add owned programs. `run-program` starts an executable with literal
   arguments in a detached session of its own and returns its exit status or
   signal with bounded output. `start-program`, `wait-program`,
-  `terminate-program`, `close-program` and `with-program` expose the steps;
-  cleanup removes that session and nothing else. Needs tmux 3.7 or newer; an
-  older daemon signals `unsupported-capability` before a session is created.
-  The end of the output can be missing when a program exits right after
-  writing; the exit status and signal are exact. The owner acts only on the
-  process its start created: a pane another actor respawned signals
-  `program-replaced`, and `terminate-program` reaches a program that closed
-  its terminal. `result-signal` is always a number. Output over
-  `:output-limit` signals `program-output-limit-exceeded`, which keeps the
-  exit status in `error-result`.
+  `terminate-program`, `close-program` and `with-program` expose the steps.
+  Needs tmux 3.7 or newer; an older daemon signals `unsupported-capability`
+  before a session is created.
+
+  - Cleanup removes the pane the start created, wherever it was moved, and
+    with it only a window or session that held nothing else. An owner is
+    closed once that pane is gone.
+  - The owner acts only on the process its start created. A pane another actor
+    respawned signals `program-replaced`. On tmux 3.8 or newer the exit of a
+    replacement that a hook started can still be taken for the program's.
+  - `terminate-program` signals through a process descriptor. It takes only
+    `:signal`, runs from any thread and reaches a program that closed its
+    terminal or outlived its pane.
+  - The exit status and signal are exact, and `result-signal` is always a
+    number. The end of the output can be missing when a program exits right
+    after writing. `program-output-limit-exceeded` and
+    `program-output-unavailable` keep the exit in `error-result`.
 
 - Publish `capabilities.json` for the documentation site. `mise run docs`
   generates it from the registry the version checks read, and `mise run check`
