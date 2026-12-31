@@ -249,27 +249,31 @@ the PID was not reused."
   "Return the parent's process ID from /proc, or NIL when PID names no process."
   (handler-case
       (with-open-file (stream (format nil "/proc/~D/stat" pid)
-                              :element-type '(unsigned-byte 8))
-        (let* ((buffer (make-array 8192 :element-type '(unsigned-byte 8)))
-               (count (read-sequence buffer stream))
-               ;; The command name precedes this and can hold any byte.
-               (end (position 41 buffer :end count :from-end t))
-               (parent (and end
-                            (second (remove "" (uiop:split-string
-                                                (strict-text (subseq buffer (1+ end) count))
-                                                :separator '(#\Space #\Newline))
-                                            :test #'equal)))))
-          (and parent (every #'digit-char-p parent) (parse-integer parent))))
-    (error () nil)))
+                              :element-type '(unsigned-byte 8) :if-does-not-exist nil)
+        (when stream
+          (let* ((buffer (make-array 8192 :element-type '(unsigned-byte 8)))
+                 (count (read-sequence buffer stream))
+                 ;; The command name precedes this and can hold any byte.
+                 (end (position 41 buffer :end count :from-end t))
+                 (parent (and end
+                              (second (remove "" (uiop:split-string
+                                                  (strict-text (subseq buffer (1+ end) count))
+                                                  :separator '(#\Space #\Newline))
+                                              :test #'equal)))))
+            (and parent (every #'digit-char-p parent) (parse-integer parent)))))
+    ;; The process went after its file was opened. A file that cannot be
+    ;; opened for another reason says nothing about the process.
+    (stream-error () nil)))
 
 (defun program-process-descriptor (pid daemon)
-  "Return a pidfd for the process tmux daemon DAEMON just started as PID.
-NIL when that process is gone. The process was still unreaped after /proc
-named DAEMON as its parent, so the descriptor is not for a reused ID."
-  (let ((fd (open-process-descriptor pid)))
-    (cond ((null fd) nil)
-          ((and (eql daemon (process-parent pid)) (process-descriptor-current-p fd)) fd)
-          (t (close-descriptor fd) nil))))
+  "Return a pidfd for the process that tmux daemon DAEMON just started as PID.
+NIL when that process is gone, also when its ID already names another process:
+that one is not DAEMON's child."
+  (let ((fd (open-process-descriptor pid)) (owned nil))
+    (when fd
+      (unwind-protect (when (eql daemon (process-parent pid))
+                        (setf owned fd))
+        (unless owned (close-descriptor fd))))))
 
 (defun program-daemon-gone-p (program &optional (seconds 0))
   "True once the daemon that held PROGRAM's pane has exited, taking it along.

@@ -118,6 +118,37 @@ so a program whose output a test asserts holds on until the test has seen it."
                 do (sleep 1/20))
     (error "The program never printed ready")))
 
+(defun process-descriptors ()
+  "Return the number of process descriptors this Lisp process holds."
+  (count-if (lambda (path)
+              (search "pidfd" (handler-case (sb-posix:readlink path)
+                                (sb-posix:syscall-error () ""))))
+            (directory "/proc/self/fd/*" :resolve-symlinks nil)))
+
+(test program-descriptor-names-only-a-child-of-the-daemon
+  ;; By the time a program's ID is opened it can name another process. This
+  ;; Lisp process stands in for it: its parent's child, and not its own.
+  (let* ((self (sb-posix:getpid))
+         (before (process-descriptors))
+         (fd (libtmux.internal::program-process-descriptor self (sb-posix:getppid))))
+    (is (integerp fd))
+    (is (= (1+ before) (process-descriptors)))
+    (libtmux.internal::close-descriptor fd)
+    (is (null (libtmux.internal::program-process-descriptor self self)))
+    (is (= before (process-descriptors)))))
+
+(test owned-program-releases-its-descriptors
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      ;; The client opens its own descriptor for the daemon first.
+      (libtmux:fetch-sessions client)
+      (let* ((before (process-descriptors))
+             (owner (libtmux:start-program client '("/bin/sleep" "1000"))))
+        ;; One for the program and one for the daemon.
+        (is (= (+ 2 before) (process-descriptors)))
+        (libtmux:close-program owner)
+        (is (= before (process-descriptors)))))))
+
 (test owned-program-reports-exit-status-and-signal
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
