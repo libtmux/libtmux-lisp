@@ -341,7 +341,10 @@ that process's even when it exits at once or another actor respawns the pane."
              (dispatched-p (condition)
                (let ((outcome (libtmux:error-outcome condition)))
                  (and outcome (not (eq :not-dispatched (libtmux:outcome-status outcome)))))))
-      (let ((outcome (handler-case
+      (let ((settled nil))
+        (unwind-protect
+             (let ((outcome
+                     (handler-case
                          (let* ((outer *dispatch-context-check*)
                                 (*dispatch-context-check*
                                   ;; Runs under the client's lease, after preflight
@@ -358,33 +361,34 @@ that process's even when it exits at once or another actor respawns the pane."
                            (apply #'perform-command client nil creation
                                   :observe (observe-created :session) (limits)))
                        (libtmux:libtmux-error (condition)
+                         (setf settled t)
                          ;; A refusal before dispatch created nothing to own.
                          (cond ((dispatched-p condition) (fail condition))
-                               (t (retire-program program :closed) (error condition))))))
-            (settled nil))
-        (unwind-protect
-             (handler-case
-                 (let* ((session (libtmux:outcome-value outcome))
-                        (pane (and (if session
-                                       (adopt-program-session program session)
-                                       (refresh-program program (limits)))
-                                   (slot-value program 'pane))))
-                   (unless pane
-                     (error 'libtmux:stale-target :client client :outcome outcome
-                            :message "The program's session is gone"))
-                   ;; Retention precedes the program, so no exit can be missed;
-                   ;; an empty format keeps tmux's notice out of the output.
-                   (dolist (option '(("remain-on-exit" "on") ("remain-on-exit-format" "")))
-                     (apply #'perform-command client (list pane)
-                            (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
-                            (limits)))
-                   (let ((pid (spawn-program program argv cwd environment (limits))))
-                     (setf (slot-value program 'pid) pid
-                           (slot-value program 'process)
-                           (program-process-descriptor pid daemon)))
-                   (setf settled t)
-                   program)
-               (error (condition) (setf settled t) (fail condition)))
+                               (t (retire-program program :closed) (error condition)))))))
+               (handler-case
+                   (let* ((session (libtmux:outcome-value outcome))
+                          (pane (and (if session
+                                         (adopt-program-session program session)
+                                         (refresh-program program (limits)))
+                                     (slot-value program 'pane))))
+                     (unless pane
+                       (error 'libtmux:stale-target :client client :outcome outcome
+                              :message "The program's session is gone"))
+                     ;; Retention precedes the program, so no exit can be missed;
+                     ;; an empty format keeps tmux's notice out of the output.
+                     (dolist (option '(("remain-on-exit" "on") ("remain-on-exit-format" "")))
+                       (apply #'perform-command client (list pane)
+                              (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
+                              (limits)))
+                     (let ((pid (spawn-program program argv cwd environment (limits))))
+                       (setf (slot-value program 'pid) pid
+                             (slot-value program 'process)
+                             (program-process-descriptor pid daemon)))
+                     (setf settled t)
+                     program)
+                 (error (condition) (setf settled t) (fail condition))))
+          ;; Any other way out, such as a throw from the creating dispatch,
+          ;; can leave the session and the daemon's descriptor behind.
           (unless settled
             (handler-case (libtmux:close-program program) (error () nil))))))))
 

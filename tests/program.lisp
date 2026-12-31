@@ -393,3 +393,18 @@ so a program whose output a test asserts holds on until the test has seen it."
           (setf (slot-value client 'libtmux::transport) transport)))
       ;; The session the cancelled start had created is gone.
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test owned-program-start-left-by-a-throw-removes-the-session
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (slot-value client 'libtmux::transport)))
+        ;; The creating dispatch is left by a throw, not by an error, once
+        ;; tmux has made the session.
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance 'after-creation-transport
+                             :action (lambda () (throw 'left :left))))
+        (unwind-protect
+             (is (eq :left (catch 'left
+                             (libtmux:start-program client '("/bin/sleep" "1000")))))
+          (setf (slot-value client 'libtmux::transport) transport)))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
