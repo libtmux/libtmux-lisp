@@ -334,3 +334,22 @@ so a program whose output a test asserts holds on until the test has seen it."
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test owned-program-terminates-after-its-terminal-closed
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      ;; The program ignores the hangup and closes its terminal. Tmux then
+      ;; closes the pane's side and, from 3.8, prints no process ID for it.
+      (libtmux:with-program
+          (owner client '("/bin/sh" "-c"
+                          "trap '' HUP; exec 0<&- 1>&- 2>&-; exec sleep 1000"))
+        (let ((pane (libtmux:id (libtmux:program-pane owner))))
+          (loop repeat 20
+                until (string= (format nil "0 ~%")
+                               (fixture-ok fixture "display-message" "-p" "-t" pane
+                                           "#{pane_dead} #{pane_pid}"))
+                do (sleep 1/20)))
+        (is (eq t (libtmux:terminate-program owner)))
+        (let ((result (libtmux:wait-program owner :timeout 5)))
+          (is (null (libtmux:result-exit-status result)))
+          (is (eql 15 (libtmux:result-signal result))))))))

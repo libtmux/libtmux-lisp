@@ -14,6 +14,7 @@
    (pane :initform nil)
    (daemon :initform nil)
    (pid :initform nil)
+   (process :initform nil)
    (state :initform :running)
    (result :initform nil)
    (cleanup-failures :initform nil))
@@ -170,6 +171,32 @@ the PID was not reused."
            nil)
           (t fd))))
 
+(defun process-parent (pid)
+  "Return the parent's process ID from /proc, or NIL when PID names no process."
+  (handler-case
+      (with-open-file (stream (format nil "/proc/~D/stat" pid)
+                              :element-type '(unsigned-byte 8))
+        (let* ((buffer (make-array 8192 :element-type '(unsigned-byte 8)))
+               (count (read-sequence buffer stream))
+               ;; The command name precedes this and can hold any byte.
+               (end (position 41 buffer :end count :from-end t))
+               (parent (and end
+                            (second (remove "" (uiop:split-string
+                                                (strict-text (subseq buffer (1+ end) count))
+                                                :separator '(#\Space #\Newline))
+                                            :test #'equal)))))
+          (and parent (every #'digit-char-p parent) (parse-integer parent))))
+    (error () nil)))
+
+(defun program-process-descriptor (pid daemon)
+  "Return a pidfd for the process tmux daemon DAEMON just started as PID.
+NIL when that process is gone. The process was still unreaped after /proc
+named DAEMON as its parent, so the descriptor is not for a reused ID."
+  (let ((fd (open-process-descriptor pid)))
+    (cond ((null fd) nil)
+          ((and (eql daemon (process-parent pid)) (process-descriptor-current-p fd)) fd)
+          (t (close-descriptor fd) nil))))
+
 (defun program-daemon-gone-p (program)
   "True once the daemon that held PROGRAM's session has exited, taking it along."
   (call-with-program-lock
@@ -182,8 +209,9 @@ the PID was not reused."
   (call-with-program-lock
    program
    (lambda ()
-     (let ((fd (shiftf (slot-value program 'daemon) nil)))
-       (when fd (close-descriptor fd)))
+     (dolist (slot '(daemon process))
+       (let ((fd (shiftf (slot-value program slot) nil)))
+         (when fd (close-descriptor fd))))
      (when state (setf (slot-value program 'state) state)))))
 
 (defun close-owned-program (program timeout)
@@ -283,7 +311,8 @@ that process's even when it exits at once or another actor respawns the pane."
                            (when width (list "-x" (integer-argument width 1 65535 "Width")))
                            (when height (list "-y" (integer-argument height 1 65535 "Height")))
                            (creation-options cwd nil *program-placeholder* nil t nil)))
-         (deadline (+ (monotonic-seconds) timeout)))
+         (deadline (+ (monotonic-seconds) timeout))
+         (daemon nil))
     (labels ((limits () (program-options cancel-token deadline output-limit))
              (fail (condition)
                (handler-case (libtmux:close-program program) (error () nil))
@@ -303,7 +332,8 @@ that process's even when it exits at once or another actor respawns the pane."
                                     (check-command-capability
                                      client :program-owned
                                      (capability-minimum-version :program-owned))
-                                    (setf (slot-value program 'daemon)
+                                    (setf daemon (server-witness-pid witness)
+                                          (slot-value program 'daemon)
                                           (witness-descriptor witness)))))
                            (apply #'perform-command client nil creation
                                   :observe (observe-created :session) (limits)))
@@ -328,8 +358,10 @@ that process's even when it exits at once or another actor respawns the pane."
                      (apply #'perform-command client (list pane)
                             (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
                             (limits)))
-                   (setf (slot-value program 'pid) (spawn-program program argv cwd environment
-                                                                 (limits)))
+                   (let ((pid (spawn-program program argv cwd environment (limits))))
+                     (setf (slot-value program 'pid) pid
+                           (slot-value program 'process)
+                           (program-process-descriptor pid daemon)))
                    (setf settled t)
                    program)
                (error (condition) (setf settled t) (fail condition)))
@@ -422,20 +454,18 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
                   (otherwise (invalid-argument "Signal must be :term or :kill")))))
     (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
       (when (eq :running (libtmux:program-state program))
-        (let ((deadline (+ (monotonic-seconds) timeout)))
-          (flet ((status ()
-                   (multiple-value-bind (dead status signal pid)
-                       (program-status program token deadline output-limit)
-                     (declare (ignore status signal))
-                     (and (not dead) pid))))
-            (let* ((pid (status))
-                   (fd (and pid (open-process-descriptor pid))))
-              (when fd
-                (unwind-protect
-                     ;; The same live PID on both sides of the open proves that
-                     ;; the descriptor names the pane's process, not a reused PID.
-                     (and (eql pid (status)) (signal-process-group fd number))
-                  (close-descriptor fd))))))))))
+        (multiple-value-bind (dead status signal)
+            (program-status program token (+ (monotonic-seconds) timeout) output-limit)
+          (declare (ignore dead))
+          ;; A status or signal means tmux has reaped the process. Until then
+          ;; the program can be alive with its terminal closed, and tmux 3.8
+          ;; prints no process ID for it; the start's descriptor still names it.
+          (unless (or status signal)
+            (call-with-program-lock
+             program
+             (lambda ()
+               (let ((fd (slot-value program 'process)))
+                 (and fd (signal-process-group fd number)))))))))))
 
 (in-package #:libtmux)
 
@@ -575,11 +605,13 @@ See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
 (defun terminate-program (program &key (signal :term) cancel-token timeout output-limit)
   "Send SIGNAL to PROGRAM's process group; return true when it was sent.
 SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
-already exited or its owner is closed. The pane's process is checked before and
-after a process descriptor is opened, so a reused PID is never signalled. This
-does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+already exited or its owner is closed. The signal goes through a process
+descriptor the start opened for the process it created, so it reaches a program
+that closed its terminal and never a process that reused the ID or replaced the
+program; a pane that holds another process signals PROGRAM-REPLACED. This does
+not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
 ignore :TERM, and a descendant that left the process group is not reached.
-See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL."
+See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL, PROGRAM-REPLACED."
   (check-type program program)
   (libtmux.internal::terminate-owned-program
    program signal cancel-token timeout output-limit))

@@ -559,7 +559,10 @@ Full program (ASDF loading, entry point):
   first, within the client's own timeout, so a wait that gives up leaves the
   client's other captures valid.
 - `terminate-program` sends `:term` or `:kill` to the program's process group
-  and returns at once; `wait-program` then reports the signal.
+  and returns at once; `wait-program` then reports the signal. The signal goes
+  through a process descriptor opened at the start, so it also reaches a
+  program that closed its terminal, for which
+  [tmux 3.8 prints no process ID](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585).
 - `program-pane` supplies the pane for `send-text`, `send-keys` and
   `capture-pane` while the program runs.
 - Closing a program that is still running hangs up its terminal. A program

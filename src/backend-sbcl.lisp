@@ -49,6 +49,10 @@
         (t (error 'libtmux:command-failed
                   :message "Cannot signal the program's process group"))))
 
+(defun process-descriptor-current-p (fd)
+  "True while the process that pidfd FD names has not been reaped."
+  (zerop (pidfd-signal fd 0 (sb-sys:int-sap 0) 0)))
+
 (defun cancellation-event-open ()
   (eventfd-open 0 (logior #o2000000 sb-posix:o-nonblock)))
 

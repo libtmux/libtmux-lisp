@@ -2495,12 +2495,14 @@ See also: [detach-client](#detach-client-function), [fetch-clients](#fetch-clien
 
 Send SIGNAL to PROGRAM's process group; return true when it was sent.
 SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
-already exited or its owner is closed. The pane's process is checked before and
-after a process descriptor is opened, so a reused PID is never signalled. This
-does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+already exited or its owner is closed. The signal goes through a process
+descriptor the start opened for the process it created, so it reaches a program
+that closed its terminal and never a process that reused the ID or replaced the
+program; a pane that holds another process signals PROGRAM-REPLACED. This does
+not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
 ignore :TERM, and a descendant that left the process group is not reached.
 
-See also: [close-program](#close-program-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+See also: [close-program](#close-program-function), [program-replaced](#program-replaced-type), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
 [Source](../src/program.lisp)
 
