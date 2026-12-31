@@ -50,6 +50,17 @@
 
 ### Added
 
+- Add owned programs. `run-program` starts an executable with literal
+  arguments in a detached session of its own and returns its exit status or
+  signal with bounded output. `start-program`, `wait-program`,
+  `terminate-program`, `close-program` and `with-program` expose the steps;
+  cleanup removes that session and nothing else. Works from tmux 3.3a.
+
+- Publish `capabilities.json` for the documentation site. `mise run docs`
+  generates it from the registry the version checks read, and `mise run check`
+  fails when the two differ. It records `program-argv` and `program-owned`;
+  the other version-dependent operations are not recorded yet.
+
 - Add a "What is on here" capability directory to the session, window and pane
   reference entries, as the client entry has. Each lists the calls that take
   the type, grouped by task. `mise run check` fails when a directory omits a
