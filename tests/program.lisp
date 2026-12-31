@@ -49,8 +49,9 @@
 
 (defun release-after-output (client program text)
   "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
-Tmux can drop the last output of a program that writes and exits at once, so a
-program whose output a test asserts holds on until the test has seen it."
+On every tmux release the end of the output can be missing when a program exits
+right after writing, so a program whose output a test asserts holds on until
+the test has seen it."
   (let ((pane (libtmux:program-pane program)))
     (unless (loop repeat 100
                   thereis (search text (libtmux:capture-pane client pane))
@@ -226,10 +227,10 @@ program whose output a test asserts holds on until the test has seen it."
             (padding (make-string 60 :initial-element #\.)))
         (libtmux:with-program (program client (list "/bin/sh" "-c" lines "sh" padding)
                                        :height 10)
-          ;; Before tmux 3.7 only a pane with a pipe waits for unread output.
+          ;; The owner opens a pipe on the pane only before tmux 3.7.
           (is (equal (if (libtmux.internal::version-at-least-p
                           (libtmux:tmux-version client)
-                          libtmux.internal::*unread-output-kept-from*)
+                          libtmux.internal::*pending-output-checked-from*)
                          "0" "1")
                      (string-trim '(#\Newline)
                                   (fixture-ok fixture "display-message" "-p" "-t"

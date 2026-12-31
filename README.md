@@ -144,7 +144,7 @@ reads it: [wait on a signal](docs/tutorial.md#drive-an-application-without-polli
 - [`set-option`][api-set-option] and [`set-hook`][api-set-hook] write;
   [`show-options`][api-show-options] and [`show-hooks`][api-show-hooks] read.
 - [`run-program`][api-run-program] runs an executable with literal arguments
-  in a session of its own and returns its exit status or signal and its
+  in a session of its own and returns its exit status or signal with bounded
   output; [`with-program`][api-with-program] owns one that is still running.
   [Owned programs](docs/operations.md#owned-programs).
 

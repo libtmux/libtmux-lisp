@@ -17,8 +17,8 @@
                 (libtmux:result-signal (libtmux:wait-program owner))))))))
 ;;; docs:end
 
-;; The output is printed, not asserted: before tmux 3.7 a program that writes
-;; and exits at once can lose its last output (docs/operations.md).
+;; The output is printed, not asserted: a program that exits right after
+;; writing can lose the end of its output (docs/operations.md).
 (destructuring-bind (status output signal) (run-owned-programs)
   (assert (eql 7 status))
   (assert (eql 15 signal))

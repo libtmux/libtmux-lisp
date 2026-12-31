@@ -54,7 +54,10 @@
   arguments in a detached session of its own and returns its exit status or
   signal with bounded output. `start-program`, `wait-program`,
   `terminate-program`, `close-program` and `with-program` expose the steps;
-  cleanup removes that session and nothing else. Works from tmux 3.3a.
+  cleanup removes that session and nothing else. Works from tmux 3.3a. The
+  end of the output can be missing when a program exits right after writing,
+  on every tmux release tested (3.3a through 3.8); the exit status and signal
+  are exact.
 
 - Publish `capabilities.json` for the documentation site. `mise run docs`
   generates it from the registry the version checks read, and `mise run check`

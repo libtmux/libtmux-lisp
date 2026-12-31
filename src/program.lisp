@@ -6,10 +6,11 @@
 (defparameter *program-status-format*
   "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}")
 
-(defparameter *unread-output-kept-from* "3.7"
-  "The first tmux release that waits for every exited pane's unread output.
-Earlier ones wait only when the pane has a pipe, so the owner opens one to
-nowhere. A program that writes and exits at once can still lose output there.")
+(defparameter *pending-output-checked-from* "3.7"
+  "The first tmux release that looks for pending output on every exited pane.
+Earlier ones look only when the pane has a pipe, so the owner opens one to
+nowhere. On every release a program that exits right after writing can still
+lose the end of its output.")
 
 (defclass libtmux:program ()
   ((lock :initform (make-lock "owned program"))
@@ -286,7 +287,7 @@ is reported through the cleanup condition, which carries both."
                      (apply #'perform-command client (list pane)
                             (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
                             (limits)))
-                   (unless (version-at-least-p version *unread-output-kept-from*)
+                   (unless (version-at-least-p version *pending-output-checked-from*)
                      (apply #'libtmux:pipe-pane client pane
                             :shell-command "exec cat >/dev/null" (limits)))
                    (respawn-entity client pane :pane t cwd environment argv nil t nil nil
@@ -479,8 +480,9 @@ omit them for tmux's default size.
 
 The session gets a unique name and holds a placeholder until the pane is set to
 outlive its process; then the program replaces the placeholder. Before tmux 3.7
-the pane also gets a pipe to /dev/null, because those releases wait for an
-exited pane's unread output only when it has a pipe. Nothing else on the daemon
+the pane also gets a pipe to /dev/null, because those releases look for an
+exited pane's pending output only when it has a pipe. The pipe makes lost output
+rarer there and does not end it; see WAIT-PROGRAM. Nothing else on the daemon
 is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each
 step's I/O. Arguments are checked before any effect. Tmux reports a program it
 cannot execute as exit status 1, not as an error here.
@@ -501,9 +503,10 @@ Reads the exit status or signal that tmux keeps on the retained pane, at
 intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. A program
-that exits at once is still reported, because the pane outlives it. On tmux
-3.3a through 3.6b the last output of a program that writes and exits at once
-can be missing; its exit status and signal are exact.
+that exits at once is still reported, because the pane outlives it. The end of
+the output can be missing when the program exits right after writing, on every
+tmux release tested (3.3a through 3.8) and more often before 3.7; the exit
+status and signal are exact.
 
 TIMEOUT, by default the client's, bounds the whole wait. Reaching it signals
 DEADLINE-EXCEEDED and cancelling CANCEL-TOKEN signals COMMAND-CANCELLED; either
