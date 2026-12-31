@@ -57,7 +57,12 @@
   cleanup removes that session and nothing else. Needs tmux 3.7 or newer; an
   older daemon signals `unsupported-capability` before a session is created.
   The end of the output can be missing when a program exits right after
-  writing; the exit status and signal are exact.
+  writing; the exit status and signal are exact. The owner acts only on the
+  process its start created: a pane another actor respawned signals
+  `program-replaced`, and `terminate-program` reaches a program that closed
+  its terminal. `result-signal` is always a number. Output over
+  `:output-limit` signals `program-output-limit-exceeded`, which keeps the
+  exit status in `error-result`.
 
 - Publish `capabilities.json` for the documentation site. `mise run docs`
   generates it from the registry the version checks read, and `mise run check`
