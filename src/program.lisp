@@ -537,6 +537,12 @@ The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-REPLACED,
 PROGRAM-OUTPUT-LIMIT-EXCEEDED, PROGRAM-CLEANUP-FAILURES."))
 
+(defgeneric error-result (condition)
+  (:documentation "Return the PROGRAM-RESULT of a program whose output did not fit.
+RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
+empty. No I/O.
+See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, RESULT-EXIT-STATUS, RESULT-SIGNAL."))
+
 (define-condition program-start-failed (libtmux-error)
   ((program :initarg :program :reader error-program))
   (:documentation "A program's session was created but the program was not started.
@@ -563,12 +569,6 @@ the exit is known. ERROR-RESULT keeps the exit status or signal. From
 WAIT-PROGRAM the owner stays open, and a wait with fewer HISTORY-LINES or a
 larger OUTPUT-LIMIT can still read the output.
 See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
-
-(defgeneric error-result (condition)
-  (:documentation "Return the PROGRAM-RESULT of a program whose output did not fit.
-RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
-empty. No I/O.
-See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, RESULT-EXIT-STATUS, RESULT-SIGNAL."))
 
 (define-condition program-replaced (libtmux-error)
   ((program :initarg :program :reader error-program))
