@@ -540,6 +540,12 @@ Full program (ASDF loading, entry point):
   `program-pane` then returns the new capture. It looks for that name, and on
   the daemon that created the session for its tmux ID, so a session another
   actor renamed is still found and removed.
+- The program starts with the environment tmux gives every new pane: the
+  daemon's global environment and the session's, with `TERM`, `TMUX` and
+  `TMUX_PANE` set by tmux. `:environment` adds names or replaces their values
+  and cannot remove one. Each pair is a `-e NAME=VALUE` argument of a
+  short-lived `tmux` process, which other local users can read in the process
+  list.
 - Arguments are argv, as in creation: no shell reads them. The tmux command
   that carries them, the directory and the environment must fit 16,000 bytes
   with its quoting; a larger one signals `invalid-argument` before a session
@@ -558,8 +564,12 @@ Full program (ASDF loading, entry point):
 - The pane outlives its process, so a program that exits at once is still
   reported. tmux reports a program it cannot execute as exit status 1.
 - Waiting reads the retained pane at intervals that grow from 20 milliseconds
-  to one second. Blocking on the exit instead needs tmux 3.8's `wait-for`
-  events.
+  to one second. Each read takes a fresh snapshot of the server and then runs
+  its command, six `tmux` launches in all, so a wait costs more on a larger
+  server. Blocking on the exit instead needs tmux 3.8's `wait-for` events.
+- `:timeout` defaults to the client's, which is 30 seconds unless
+  `open-client` was given another. `run-program` applies it to the start and
+  the wait together, so a program that runs longer needs a larger `:timeout`.
 - A wait that reaches its `:timeout` signals `deadline-exceeded` and a
   cancelled one `command-cancelled`. Either leaves the program running and the
   owner open. `run-program` closes its owner then, which hangs up the program.
@@ -573,6 +583,11 @@ Full program (ASDF loading, entry point):
   [tmux 3.8 prints no process ID](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585).
 - `program-pane` supplies the pane for `send-text`, `send-keys` and
   `capture-pane` while the program runs.
+- Use an owner, like its client, from one thread at a time. Each read of tmux
+  holds the client's one-operation lease, and a call from a second thread
+  that lands during it signals `client-busy`; `close-program` reports that as
+  the cause of `program-cleanup-failed`. Either call can be repeated. To end a
+  wait from another thread, cancel its `:cancel-token`.
 - Closing a program that is still running hangs up its terminal. A program
   that ignores the hangup can outlive its pane; terminate it first when that
   matters.
@@ -591,6 +606,12 @@ Full program (ASDF loading, entry point):
   pane with `kill-pane` to end that process, and close again.
 - tmux 3.8 and newer print no process ID for a pane that has exited, so there
   a replacement that has itself exited is not told apart from the program.
+- A Lisp process that ends before `close-program` leaves its session on the
+  daemon, with the pane kept after the program exits. These sessions are named
+  `libtmux-program-` and 32 hexadecimal digits. To sweep them, take the
+  sessions from `fetch-sessions` whose `name` starts with that prefix and
+  pass each to `kill-session`. The prefix does not say which process started
+  a session, so sweep only a daemon whose owned programs are all yours to end.
 - The end of a program's output can be missing when the program exits right
   after writing, on tmux 3.8 too. The exit status and signal are exact. A
   program whose last lines matter should stay alive until they are read, or

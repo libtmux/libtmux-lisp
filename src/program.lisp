@@ -22,7 +22,9 @@
   (:documentation "A program this library started in a tmux session of its own.
 START-PROGRAM creates the session and its one pane; CLOSE-PROGRAM or
 WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
-started with, and its calls share that client's one-operation lease.
+started with, and its calls share that client's one-operation lease: use an
+owner from one thread at a time, since a call that lands during another
+thread's read of tmux signals CLIENT-BUSY.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
 capture operations. The owner records the process its start created; a pane
@@ -672,11 +674,13 @@ that exits at once is still reported, because the pane outlives it. The end of
 the output can be missing when the program exits right after writing; the exit
 status and signal are exact.
 
-TIMEOUT, by default the client's, bounds the whole wait. Reaching it signals
-DEADLINE-EXCEEDED and cancelling CANCEL-TOKEN signals COMMAND-CANCELLED; either
-leaves PROGRAM running and its owner open, so the wait can be repeated. Both
-act between reads: a read in progress finishes first, within the client's own
-timeout, so the wait never costs the client the captures it has handed out. A
+TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was given,
+bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
+CANCEL-TOKEN, from any thread, signals COMMAND-CANCELLED; either leaves PROGRAM
+running and its owner open, so the wait can be repeated. Both act between
+reads: a read in progress finishes first, within the client's own timeout, so
+the wait never costs the client the captures it has handed out. Each read
+takes a fresh snapshot of the server, six tmux launches with its command. A
 pane or daemon that disappeared signals STALE-TARGET. The first completed wait
 fixes the result; later calls return it without I/O.
 See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
@@ -719,8 +723,9 @@ See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM."
   "Run ARGV to completion in a session of its own and return its PROGRAM-RESULT.
 Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
 Needs tmux 3.7 or newer; START-PROGRAM refuses an older daemon before a session
-is created. TIMEOUT, by default the client's, is one deadline for starting and
-waiting; the cleanup that follows has its own bound. A nonzero exit status is a
+is created. TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was
+given, is one deadline for starting and waiting, so a longer program needs a
+larger one; the cleanup that follows has its own bound. A nonzero exit status is a
 result. On a deadline, a cancellation or any other failure the session is
 removed, which hangs up a program that is still running, and the failure is
 signalled. Output over OUTPUT-LIMIT is such a failure; its
