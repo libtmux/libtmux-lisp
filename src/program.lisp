@@ -7,9 +7,9 @@
   "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}")
 
 (defparameter *unread-output-kept-from* "3.7"
-  "The first tmux release that keeps an exited pane until its output is read.
-Earlier ones wait only for a pane that has a pipe; without one they drop what
-the program wrote just before it exited. A pipe to nowhere repairs that.")
+  "The first tmux release that waits for every exited pane's unread output.
+Earlier ones wait only when the pane has a pipe, so the owner opens one to
+nowhere. A program that writes and exits at once can still lose output there.")
 
 (defclass libtmux:program ()
   ((lock :initform (make-lock "owned program"))
@@ -479,9 +479,9 @@ omit them for tmux's default size.
 
 The session gets a unique name and holds a placeholder until the pane is set to
 outlive its process; then the program replaces the placeholder. Before tmux 3.7
-the pane also gets a pipe to /dev/null, because those releases drop an exited
-pane's unread output unless it has a pipe. Nothing else on the daemon is
-changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each
+the pane also gets a pipe to /dev/null, because those releases wait for an
+exited pane's unread output only when it has a pipe. Nothing else on the daemon
+is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each
 step's I/O. Arguments are checked before any effect. Tmux reports a program it
 cannot execute as exit status 1, not as an error here.
 
@@ -501,7 +501,9 @@ Reads the exit status or signal that tmux keeps on the retained pane, at
 intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. A program
-that exits at once is still reported, because the pane outlives it.
+that exits at once is still reported, because the pane outlives it. On tmux
+3.3a through 3.6b the last output of a program that writes and exits at once
+can be missing; its exit status and signal are exact.
 
 TIMEOUT, by default the client's, bounds the whole wait. Reaching it signals
 DEADLINE-EXCEEDED and cancelling CANCEL-TOKEN signals COMMAND-CANCELLED; either

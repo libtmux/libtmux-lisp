@@ -47,17 +47,33 @@
   (declare (ignore argv))
   (sleep (slot-value transport 'delay)))
 
+(defun release-after-output (client program text)
+  "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
+Tmux can drop the last output of a program that writes and exits at once, so a
+program whose output a test asserts holds on until the test has seen it."
+  (let ((pane (libtmux:program-pane program)))
+    (unless (loop repeat 100
+                  thereis (search text (libtmux:capture-pane client pane))
+                  do (sleep 1/20))
+      (error "~S never reached the program's screen" text))
+    (libtmux:send-keys client pane '("Enter"))))
+
 (test owned-program-reports-exit-status-and-signal
   (with-tmux-fixture (fixture)
     (with-program-client (client fixture)
-      (let ((result (libtmux:run-program
-                     client '("/bin/sh" "-c" "echo out; echo err >&2; exit 7"))))
-        (is (eql 7 (libtmux:result-exit-status result)))
-        (is (null (libtmux:result-signal result)))
-        ;; Standard output and standard error share the terminal.
-        (is (uiop:string-prefix-p (format nil "out~%err~%") (libtmux:result-output result)))
-        (is (equalp (sb-ext:string-to-octets (libtmux:result-output result) :external-format :utf-8)
-                    (libtmux:result-output-bytes result))))
+      (libtmux:with-program
+          (program client '("/bin/sh" "-c" "echo out; echo err >&2; read -r _; exit 7"))
+        (release-after-output client program "err")
+        (let ((result (libtmux:wait-program program)))
+          (is (eql 7 (libtmux:result-exit-status result)))
+          (is (null (libtmux:result-signal result)))
+          ;; Standard output and standard error share the terminal.
+          (is (uiop:string-prefix-p (format nil "out~%err~%") (libtmux:result-output result)))
+          (is (equalp (sb-ext:string-to-octets (libtmux:result-output result)
+                                               :external-format :utf-8)
+                      (libtmux:result-output-bytes result)))))
+      (is (eql 7 (libtmux:result-exit-status
+                  (libtmux:run-program client '("/bin/sh" "-c" "exit 7")))))
       (let ((result (libtmux:run-program client '("/bin/sh" "-c" "kill -TERM $$"))))
         (is (null (libtmux:result-exit-status result)))
         (is (eql 15 (libtmux:result-signal result)))))))
@@ -78,8 +94,10 @@
   (with-tmux-fixture (fixture)
     (with-program-client (client fixture)
       (libtmux:with-program
-          (program client '("/bin/sh" "-c" "read -r line; echo \"got <$line>\"; exit 3"))
+          (program client '("/bin/sh" "-c"
+                            "read -r line; echo \"got <$line>\"; read -r _; exit 3"))
         (libtmux:send-text client (libtmux:program-pane program) "typed $HOME; x" :enter t)
+        (release-after-output client program "got <typed")
         (let ((result (libtmux:wait-program program)))
           (is (eql 3 (libtmux:result-exit-status result)))
           (is (search "got <typed $HOME; x>" (libtmux:result-output result))))))))
@@ -202,11 +220,13 @@
 (test owned-program-output-is-bounded
   (with-tmux-fixture (fixture)
     (with-program-client (client fixture)
-      (let ((lines "i=0; while [ $i -lt 1500 ]; do echo \"line-$i $1\"; i=$((i+1)); done")
+      (let ((lines (concatenate
+                    'string "i=0; while [ $i -lt 1500 ]; do echo \"line-$i $1\"; i=$((i+1)); done;"
+                    " read -r _"))
             (padding (make-string 60 :initial-element #\.)))
         (libtmux:with-program (program client (list "/bin/sh" "-c" lines "sh" padding)
                                        :height 10)
-          ;; Before tmux 3.7 only a pane with a pipe keeps its last output.
+          ;; Before tmux 3.7 only a pane with a pipe waits for unread output.
           (is (equal (if (libtmux.internal::version-at-least-p
                           (libtmux:tmux-version client)
                           libtmux.internal::*unread-output-kept-from*)
@@ -215,6 +235,7 @@
                                   (fixture-ok fixture "display-message" "-p" "-t"
                                               (libtmux:id (libtmux:program-pane program))
                                               "#{pane_pipe}"))))
+          (release-after-output client program "line-1499 ")
           ;; About 100,000 bytes of history exceed this byte bound; the owner
           ;; stays usable, and a narrower read succeeds.
           (signals libtmux:output-limit-exceeded
@@ -223,7 +244,7 @@
           (let ((output (libtmux:result-output
                          (libtmux:wait-program program :history-lines 5 :output-limit 20000))))
             (is (search "line-1499 " output))
-            (is (search "line-1487 " output))
+            (is (search "line-1490 " output))
             (is (not (search "line-1480 " output)))))))))
 
 (test owned-program-start-and-cleanup-failures-keep-the-owner

@@ -560,9 +560,18 @@ Full program (ASDF loading, entry point):
 - A failure after the session exists signals `program-start-failed`, and a
   session that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
-- Before tmux 3.7 an exited pane drops output that tmux had not read yet,
-  unless the pane has a pipe. On those releases the pane gets a pipe to
-  `/dev/null` before the program starts, so the final screen is complete.
+- On tmux 3.3a through 3.6b a retained pane can miss the last output of a
+  program that writes and exits at once. Its exit status and signal are exact.
+  tmux closes the terminal when it
+  [collects the program](https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327)
+  and waits for unread bytes
+  [only when the pane has a pipe](https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384).
+- On those releases `start-program` gives the pane a pipe to `/dev/null`
+  before the program starts, so tmux waits as
+  [3.7 does for every pane](https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384)
+  ([notes](https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50)). That
+  narrows the loss without removing it. A program whose last lines matter
+  there should stay alive until they are read, or write them to a file.
 
 ## Buffers
 
