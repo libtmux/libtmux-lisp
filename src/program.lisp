@@ -13,6 +13,7 @@
    (session :initform nil)
    (pane :initform nil)
    (daemon :initform nil)
+   (daemon-pid :initform nil)
    (pid :initform nil)
    (process :initform nil)
    (state :initform :running)
@@ -89,18 +90,29 @@ Tmux prints a signal as a number, or as a name where the platform has one."
     t))
 
 (defun refresh-program (program options)
-  "Capture the session again by the unique name this owner gave it.
-Return true when it still exists."
-  (let ((session (find (slot-value program 'name)
-                       (apply #'libtmux:fetch-sessions (slot-value program 'client) options)
-                       :key #'libtmux:name :test #'equal)))
+  "Capture the owner's session again; return true when it still exists.
+The session is found by the unique name this owner gave it, or by its tmux ID,
+which a rename keeps, when the capture comes from the daemon that created it.
+Another daemon numbers its own sessions and holds nothing of this owner."
+  (let* ((client (slot-value program 'client))
+         (known (slot-value program 'session))
+         (sessions (apply #'libtmux:fetch-sessions client options))
+         (witness (slot-value client 'libtmux::witness))
+         (same-daemon (and known witness
+                           (eql (slot-value program 'daemon-pid) (server-witness-pid witness))
+                           (not (program-daemon-gone-p program))))
+         (session (find-if (lambda (session)
+                             (or (equal (slot-value program 'name) (libtmux:name session))
+                                 (and same-daemon
+                                      (equal (libtmux:id known) (libtmux:id session)))))
+                           sessions)))
     (and session (adopt-program-session program session))))
 
 (defun call-with-current-program (program token deadline output-limit function)
   "Call FUNCTION with step options; after a stale capture, refresh and retry once.
 A client that lost its daemon witness, as after an interrupted read, starts a
 new generation and refuses every earlier capture. Nothing was dispatched then,
-and the unique session name still identifies what this owner created."
+and REFRESH-PROGRAM still finds what this owner created."
   (flet ((options () (program-options token deadline output-limit)))
     (handler-case (funcall function (options))
       (libtmux:stale-target (condition)
@@ -221,19 +233,20 @@ named DAEMON as its parent, so the descriptor is not for a reused ID."
             (deadline (+ (monotonic-seconds) timeout)))
         (handler-case
             (unless (program-daemon-gone-p program)
-              (when (or (slot-value program 'session)
-                        (refresh-program program (program-options nil deadline output-limit)))
-                (handler-case
-                    (call-with-current-program
-                     program nil deadline output-limit
-                     (lambda (options)
+              (flet ((options () (program-options nil deadline output-limit))
+                     (remove-session (options)
                        (call-with-program-process
                         program
                         (lambda ()
                           (apply #'libtmux:kill-session client
                                  (slot-value program 'session) options)))))
-                  ;; No capture finds the session any more: it is already gone.
-                  (libtmux:stale-target () nil))))
+                (when (or (slot-value program 'session) (refresh-program program (options)))
+                  (handler-case (remove-session (options))
+                    ;; A refused capture says nothing about the session. Only
+                    ;; a fresh capture without it shows that it is gone.
+                    (libtmux:stale-target ()
+                      (when (refresh-program program (options))
+                        (remove-session (options))))))))
           (error (condition)
             ;; A daemon that exited meanwhile left nothing to remove.
             (unless (program-daemon-gone-p program)
@@ -333,6 +346,7 @@ that process's even when it exits at once or another actor respawns the pane."
                                      client :program-owned
                                      (capability-minimum-version :program-owned))
                                     (setf daemon (server-witness-pid witness)
+                                          (slot-value program 'daemon-pid) daemon
                                           (slot-value program 'daemon)
                                           (witness-descriptor witness)))))
                            (apply #'perform-command client nil creation
@@ -622,7 +636,8 @@ Only that session and its pane are removed; every other session, window and
 pane stays. A program still running loses its terminal, which hangs up its
 foreground process group; one that ignores the hangup can outlive its pane, so
 use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
-session that is already gone counts as removed. TIMEOUT, by default the
+session that a fresh capture no longer lists counts as removed. A session
+another actor renamed is still found and removed. TIMEOUT, by default the
 client's, is one deadline for the removal. Failure signals
 PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
 still be open.

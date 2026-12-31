@@ -353,3 +353,16 @@ so a program whose output a test asserts holds on until the test has seen it."
         (let ((result (libtmux:wait-program owner :timeout 5)))
           (is (null (libtmux:result-exit-status result)))
           (is (eql 15 (libtmux:result-signal result))))))))
+
+(test owned-program-close-removes-a-renamed-session
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((owner (libtmux:start-program client '("/bin/sleep" "1000"))))
+        ;; Another actor renames the session, and the client starts a new
+        ;; generation, which refuses the owner's capture of it.
+        (fixture-ok fixture "rename-session" "-t"
+                    (libtmux:id (libtmux:program-pane owner)) "renamed")
+        (libtmux.internal::invalidate-client-generation client)
+        (libtmux:close-program owner)
+        (is (eq :closed (libtmux:program-state owner)))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))

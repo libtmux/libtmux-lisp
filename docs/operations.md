@@ -535,10 +535,11 @@ Full program (ASDF loading, entry point):
   session's one pane. Closing the owner removes that session and nothing else.
   If it was the daemon's last session, tmux's `exit-empty` option then ends
   the daemon, as for any last session.
-- The owner finds its session again by that name when the client has started
-  a new generation, for example after another operation was interrupted.
-  `program-pane` then returns the new capture. Renaming the session takes that
-  away: the owner then reports the session as gone.
+- The owner finds its session again when the client has started a new
+  generation, for example after another operation was interrupted.
+  `program-pane` then returns the new capture. It looks for that name, and on
+  the daemon that created the session for its tmux ID, so a session another
+  actor renamed is still found and removed.
 - Arguments are argv, as in creation: no shell reads them.
 - `wait-program` returns a `program-result`. `result-exit-status` is the exit
   status, or `result-signal` the signal that ended the program; a nonzero

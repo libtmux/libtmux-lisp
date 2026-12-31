@@ -410,7 +410,8 @@ Only that session and its pane are removed; every other session, window and
 pane stays. A program still running loses its terminal, which hangs up its
 foreground process group; one that ignores the hangup can outlive its pane, so
 use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
-session that is already gone counts as removed. TIMEOUT, by default the
+session that a fresh capture no longer lists counts as removed. A session
+another actor renamed is still found and removed. TIMEOUT, by default the
 client's, is one deadline for the removal. Failure signals
 PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
 still be open.
