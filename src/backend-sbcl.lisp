@@ -34,6 +34,21 @@
 (sb-alien:define-alien-routine ("eventfd" eventfd-open) sb-alien:int
   (initial sb-alien:unsigned-int) (flags sb-alien:int))
 
+(defun open-process-descriptor (pid)
+  "Return a pidfd for PID, or NIL when that process no longer exists."
+  (let ((fd (pidfd-open pid 0)))
+    (cond ((>= fd 0) fd)
+          ((= (sb-alien:get-errno) sb-posix:esrch) nil)
+          (t (error 'libtmux:command-failed
+                    :message "Cannot open a descriptor for the program's process")))))
+
+(defun signal-process-group (fd signal)
+  "Send SIGNAL to the process group that pidfd FD leads; NIL when it is gone."
+  (cond ((zerop (pidfd-signal fd signal (sb-sys:int-sap 0) 4)) t)
+        ((= (sb-alien:get-errno) sb-posix:esrch) nil)
+        (t (error 'libtmux:command-failed
+                  :message "Cannot signal the program's process group"))))
+
 (defun cancellation-event-open ()
   (eventfd-open 0 (logior #o2000000 sb-posix:o-nonblock)))
 

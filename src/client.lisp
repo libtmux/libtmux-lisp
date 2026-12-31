@@ -125,6 +125,17 @@ never does.
 `libtmux:kill-pane`, `libtmux:kill-window`, `libtmux:kill-session`,
 `libtmux:kill-server` and `libtmux:close-client`
 
+**Running programs.** `libtmux:run-program` runs an executable with literal
+arguments in a session of its own, returns its exit status or signal with the
+output tmux rendered, and removes that session. `libtmux:start-program`
+returns the owner instead, for `libtmux:wait-program`,
+`libtmux:terminate-program` and `libtmux:close-program`, and
+`libtmux:with-program` closes it on every exit.
+
+`libtmux:run-program`, `libtmux:start-program`, `libtmux:with-program`,
+`libtmux:wait-program`, `libtmux:terminate-program` and
+`libtmux:close-program`
+
 **Selecting, renaming and arranging.** Each operation takes captured targets
 and changes what is selected, how sessions, windows and panes are named, sized
 and laid out, or where they sit. Most also take an observe argument, true by

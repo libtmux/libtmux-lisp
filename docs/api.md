@@ -17,6 +17,9 @@ per client. Typed LIBTMUX-ERROR conditions retain diagnostic outcome and cause.
 Closing a client releases owned resources and leaves the daemon alive.
 START-DAEMON/WITH-DAEMON separately own a new empty-config foreground daemon;
 STOP-DAEMON releases that owner, with incomplete cleanup retained for retry.
+START-PROGRAM/WITH-PROGRAM own one program in a session of its own; WAIT-PROGRAM
+returns its exit status or signal with bounded output, and RUN-PROGRAM does all
+of it in one call.
 See docs/index.md for the tutorial, API reference and current capability limits.
 
 ## Functions and macros
@@ -43,6 +46,23 @@ See docs/index.md for the tutorial, API reference and current capability limits.
 [start-daemon](#start-daemon-function)
 [stop-daemon](#stop-daemon-function)
 [with-daemon](#with-daemon-function)
+
+**Run owned programs**
+
+[close-program](#close-program-function)
+[error-program](#error-program-function)
+[program-cleanup-failures](#program-cleanup-failures-function)
+[program-pane](#program-pane-function)
+[program-state](#program-state-function)
+[result-exit-status](#result-exit-status-function)
+[result-output](#result-output-function)
+[result-output-bytes](#result-output-bytes-function)
+[result-signal](#result-signal-function)
+[run-program](#run-program-function)
+[start-program](#start-program-function)
+[terminate-program](#terminate-program-function)
+[wait-program](#wait-program-function)
+[with-program](#with-program-function)
 
 **Acquire, traverse and project captured graphs**
 
@@ -378,6 +398,26 @@ failure signals CLEANUP-FAILED; the active owner still retains cleanup duty.
 [Source](../src/client.lisp)
 
 Applicable first argument types: [client](#client-type).
+
+<a id="close-program-function"></a>
+
+### close-program
+
+`(close-program program &key timeout)`
+
+Remove the session PROGRAM's start created; return no values.
+Only that session and its pane are removed; every other session, window and
+pane stays. A program still running loses its terminal, which hangs up its
+foreground process group; one that ignores the hangup can outlive its pane, so
+use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
+session that is already gone counts as removed. TIMEOUT, by default the
+client's, is one deadline for the removal. Failure signals
+PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
+still be open.
+
+See also: [program-cleanup-failures](#program-cleanup-failures-function), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
+
+[Source](../src/program.lisp)
 
 <a id="configuration-error-name-function"></a>
 
@@ -762,6 +802,21 @@ Inspect dispatch phase and status before deciding how to recover. No I/O.
 [Source](../src/conditions.lisp)
 
 Applicable first argument types: [libtmux-error](#libtmux-error-type).
+
+<a id="error-program-function"></a>
+
+### error-program
+
+`(error-program condition)`
+
+Return the program owner retained by a start or cleanup failure.
+The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return. No I/O.
+
+See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-start-failed](#program-start-failed-type).
+
+[Source](../src/program.lisp)
+
+Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-start-failed](#program-start-failed-type).
 
 <a id="error-required-version-function"></a>
 
@@ -1549,6 +1604,48 @@ failure separately. Signals STALE-TARGET or an operational condition.
 
 [Source](../src/selection.lisp)
 
+<a id="program-cleanup-failures-function"></a>
+
+### program-cleanup-failures
+
+`(program-cleanup-failures program)`
+
+Return a fresh vector of PROGRAM's retained cleanup conditions. No I/O.
+Conditions are shared diagnostics, newest first, bounded to sixteen entries.
+
+See also: [close-program](#close-program-function), [program-cleanup-failed](#program-cleanup-failed-type), [with-program](#with-program-function).
+
+[Source](../src/program.lisp)
+
+<a id="program-pane-function"></a>
+
+### program-pane
+
+`(program-pane program)`
+
+Return the captured pane PROGRAM runs in, or NIL if none was observed. No I/O.
+Pass it with the program's client to SEND-TEXT, SEND-KEYS or CAPTURE-PANE while
+the program runs. It identifies the pane; its captured fields predate the
+program, so use REFRESH for current ones. It is stale after CLOSE-PROGRAM.
+
+See also: [capture-pane](#capture-pane-function), [refresh](#refresh-function), [send-text](#send-text-function), [start-program](#start-program-function).
+
+[Source](../src/program.lisp)
+
+<a id="program-state-function"></a>
+
+### program-state
+
+`(program-state program)`
+
+Return PROGRAM's last observed lifecycle state without I/O.
+:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
+a result, and :CLOSED that the session was removed.
+
+See also: [close-program](#close-program-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
 <a id="provenance-function"></a>
 
 ### provenance
@@ -1698,6 +1795,58 @@ Signals STALE-TARGET or an operational condition; never retries the restart.
 
 [Source](../src/process-operations.lisp)
 
+<a id="result-exit-status-function"></a>
+
+### result-exit-status
+
+`(result-exit-status result)`
+
+Return the program's exit status, or NIL when a signal ended it. No I/O.
+
+See also: [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+<a id="result-output-function"></a>
+
+### result-output
+
+`(result-output result)`
+
+Return the rendered output as strict UTF-8 text. No I/O.
+Rows are separated by newlines and the screen's blank rows are kept. Invalid
+UTF-8 signals DECODING-ERROR; use RESULT-OUTPUT-BYTES to keep the bytes.
+
+See also: [result-output-bytes](#result-output-bytes-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+<a id="result-output-bytes-function"></a>
+
+### result-output-bytes
+
+`(result-output-bytes result)`
+
+Return a fresh octet vector of the output tmux rendered. No I/O.
+
+See also: [result-output](#result-output-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+<a id="result-signal-function"></a>
+
+### result-signal
+
+`(result-signal result)`
+
+Return the signal that ended the program, or NIL when it exited. No I/O.
+The value is the signal number tmux reported, or a fresh copy of its name on a
+platform where tmux prints names.
+
+See also: [result-exit-status](#result-exit-status-function), [terminate-program](#terminate-program-function).
+
+[Source](../src/program.lisp)
+
 <a id="rotate-window-function"></a>
 
 ### rotate-window
@@ -1724,6 +1873,25 @@ This escape hatch does not validate captured target identities. Failures signal
 conditions retaining the outcome; uncertain mutations are never retried.
 
 [Source](../src/client.lisp)
+
+<a id="run-program-function"></a>
+
+### run-program
+
+`(run-program client argv &key cwd environment width height (history-lines 2000) cancel-token timeout output-limit)`
+
+Run ARGV to completion in a session of its own and return its PROGRAM-RESULT.
+Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
+TIMEOUT, by default the client's, is one deadline for starting and waiting; the
+cleanup that follows has its own bound. A nonzero exit status is a result. On a
+deadline, a cancellation or any other failure the session is removed, which
+hangs up a program that is still running, and the failure is signalled. If that
+cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the original
+failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+
+See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
+
+[Source](../src/program.lisp)
 
 <a id="same-entity-p-function"></a>
 
@@ -2200,6 +2368,37 @@ See also: [error-daemon](#error-daemon-function), [open-client](#open-client-fun
 
 [Source](../src/daemon.lisp)
 
+<a id="start-program-function"></a>
+
+### start-program
+
+`(start-program client argv &key cwd environment width height cancel-token timeout output-limit)`
+
+Start ARGV in a new detached session of its own and return its PROGRAM owner.
+ARGV is a nonempty list or vector of strings: an executable and its literal
+arguments. No shell reads them, so spaces, dollars, semicolons and empty strings
+arrive unchanged, and a one-element ARGV runs that executable. CWD is a literal
+directory and ENVIRONMENT a list or vector of (name . value) string pairs for
+the program. WIDTH and HEIGHT are the pane's cell dimensions through 65535;
+omit them for tmux's default size.
+
+The session gets a unique name and holds a placeholder until the pane is set to
+outlive its process; then the program replaces the placeholder. Before tmux 3.7
+the pane also gets a pipe to /dev/null, because those releases drop an exited
+pane's unread output unless it has a pipe. Nothing else on the daemon is
+changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each
+step's I/O. Arguments are checked before any effect. Tmux reports a program it
+cannot execute as exit status 1, not as an error here.
+
+A daemon below this library's tmux floor signals UNSUPPORTED-TMUX, and one
+below a registered requirement UNSUPPORTED-CAPABILITY, before a session is
+created. A failure after the session exists removes it and signals
+PROGRAM-START-FAILED; no step is retried.
+
+See also: [close-program](#close-program-function), [run-program](#run-program-function), [terminate-program](#terminate-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
+
+[Source](../src/program.lisp)
+
 <a id="stop-daemon-function"></a>
 
 ### stop-daemon
@@ -2286,6 +2485,23 @@ mutation is retried. Control clients are not supported by this operation.
 See also: [detach-client](#detach-client-function), [fetch-clients](#fetch-clients-function), [outcome-value](#outcome-value-function), [refresh](#refresh-function).
 
 [Source](../src/client-operations.lisp)
+
+<a id="terminate-program-function"></a>
+
+### terminate-program
+
+`(terminate-program program &key (signal :term) cancel-token timeout output-limit)`
+
+Send SIGNAL to PROGRAM's process group; return true when it was sent.
+SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
+already exited or its owner is closed. The pane's process is checked before and
+after a process descriptor is opened, so a reused PID is never signalled. This
+does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+ignore :TERM, and a descendant that left the process group is not reached.
+
+See also: [close-program](#close-program-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
 
 <a id="title-function"></a>
 
@@ -2417,6 +2633,31 @@ See also: [cancel](#cancel-function), [close-client](#close-client-function), [e
 
 [Source](../src/server-operations.lisp)
 
+<a id="wait-program-function"></a>
+
+### wait-program
+
+`(wait-program program &key cancel-token timeout (history-lines 2000) output-limit)`
+
+Wait until PROGRAM has exited and return its PROGRAM-RESULT.
+Reads the exit status or signal that tmux keeps on the retained pane, at
+intervals that grow from 20 milliseconds to one second, then captures the final
+screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
+bytes; tmux's own history-limit bounds how many lines exist to read. A program
+that exits at once is still reported, because the pane outlives it.
+
+TIMEOUT, by default the client's, bounds the whole wait. Reaching it signals
+DEADLINE-EXCEEDED and cancelling CANCEL-TOKEN signals COMMAND-CANCELLED; either
+leaves PROGRAM running and its owner open, so the wait can be repeated. Both
+act between reads: a read in progress finishes first, within the client's own
+timeout, so the wait never costs the client the captures it has handed out. A
+pane or daemon that disappeared signals STALE-TARGET. The first completed wait
+fixes the result; later calls return it without I/O.
+
+See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
+
+[Source](../src/program.lisp)
+
 <a id="width-function"></a>
 
 ### width
@@ -2493,6 +2734,22 @@ signals; during an existing exit it is retained for explicit inspection/retry.
 See also: [pending-daemon-cleanups](#pending-daemon-cleanups-function), [start-daemon](#start-daemon-function), [stop-daemon](#stop-daemon-function).
 
 [Source](../src/daemon.lisp)
+
+<a id="with-program-function"></a>
+
+### with-program
+
+`(with-program (name client argv &rest options) &body body)`
+
+Bind NAME to a program started from ARGV and close it on every exit.
+OPTIONS are START-PROGRAM's keyword options. Body declarations and multiple
+values are preserved, and so is the primary nonlocal exit. A cleanup failure
+after normal completion signals PROGRAM-CLEANUP-FAILED; during another exit it
+is retained in PROGRAM-CLEANUP-FAILURES.
+
+See also: [close-program](#close-program-function), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
 
 ## Classes and conditions
 
@@ -2590,6 +2847,17 @@ never does.
 `libtmux:outcome-value`, `libtmux:respawn-pane`, `libtmux:respawn-window`,
 `libtmux:kill-pane`, `libtmux:kill-window`, `libtmux:kill-session`,
 `libtmux:kill-server` and `libtmux:close-client`
+
+**Running programs.** `libtmux:run-program` runs an executable with literal
+arguments in a session of its own, returns its exit status or signal with the
+output tmux rendered, and removes that session. `libtmux:start-program`
+returns the owner instead, for `libtmux:wait-program`,
+`libtmux:terminate-program` and `libtmux:close-program`, and
+`libtmux:with-program` closes it on every exit.
+
+`libtmux:run-program`, `libtmux:start-program`, `libtmux:with-program`,
+`libtmux:wait-program`, `libtmux:terminate-program` and
+`libtmux:close-program`
 
 **Selecting, renaming and arranging.** Each operation takes captured targets
 and changes what is selected, how sessions, windows and panes are named, sized
@@ -2997,6 +3265,71 @@ fields that a pane filter can name.
 [Source](../src/model.lisp)
 
 Direct supertypes: [entity](#entity-type).
+
+<a id="program-type"></a>
+
+### program
+
+A program this library started in a tmux session of its own.
+START-PROGRAM creates the session and its one pane; CLOSE-PROGRAM or
+WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
+started with, and its calls share that client's one-operation lease.
+WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
+TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
+capture operations. An owner whose cleanup failed stays open for another
+CLOSE-PROGRAM.
+
+See also: [close-program](#close-program-function), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: `standard-object`.
+
+<a id="program-cleanup-failed-type"></a>
+
+### program-cleanup-failed
+
+An owned program's session could not be removed; retry is safe.
+ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
+PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
+
+See also: [close-program](#close-program-function), [error-program](#error-program-function), [program-cleanup-failures](#program-cleanup-failures-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: [cleanup-failed](#cleanup-failed-type).
+
+<a id="program-result-type"></a>
+
+### program-result
+
+How an owned program ended and what its pane showed then.
+Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
+a result, not a condition. The output is what tmux rendered: the final screen
+and the history lines the wait asked for, with standard output and standard
+error merged by the terminal. Readers return owned values without I/O.
+
+See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: `standard-object`.
+
+<a id="program-start-failed-type"></a>
+
+### program-start-failed
+
+A program's session was created but the program was not started.
+START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
+the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
+in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
+anything was created signals its own condition instead of this one.
+
+See also: [close-program](#close-program-function), [error-cause](#error-cause-function), [error-program](#error-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: [libtmux-error](#libtmux-error-type).
 
 <a id="session-type"></a>
 

@@ -43,6 +43,7 @@ These files implement the core `libtmux` system; their internal package is priva
 | [src/placement](../src/placement.lisp) | Physical pane placement and contextual window-link operations. |
 | [src/buffers](../src/buffers.lisp) | Owned binary buffers, file transfer and explicit pane paste operations. |
 | [src/termination](../src/termination.lisp) | Exact entity deletion and separately proven explicit server termination. |
+| [src/program](../src/program.lisp) | Owned programs: literal argv, exit status or signal, bounded output and scoped cleanup. |
 
 ## Separate systems
 

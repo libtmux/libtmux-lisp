@@ -52,6 +52,7 @@
 (def-suite workspace-apply-race-integration :description "Application refusal and live dispatch races require owned tmux fixtures.")
 (def-suite workspace-public-integration :description "Public owned acquisition, preview and application require isolated live tmux fixtures.")
 (def-suite control-integration)
+(def-suite program-integration :description "Owned programs require isolated live tmux fixtures.")
 (def-suite configuration-integration)
 
 (defun run-suite (name)
@@ -71,6 +72,7 @@
           (:workspace-apply-race-integration 'workspace-apply-race-integration)
           (:workspace-public-integration 'workspace-public-integration)
           (:control-integration 'control-integration)
+          (:program-integration 'program-integration)
           (:configuration-integration 'configuration-integration)
           (:workspace 'workspace)
           (:integration 'integration))))

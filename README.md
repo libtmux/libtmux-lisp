@@ -143,6 +143,10 @@ reads it: [wait on a signal](docs/tutorial.md#drive-an-application-without-polli
   remove targets.
 - [`set-option`][api-set-option] and [`set-hook`][api-set-hook] write;
   [`show-options`][api-show-options] and [`show-hooks`][api-show-hooks] read.
+- [`run-program`][api-run-program] runs an executable with literal arguments
+  in a session of its own and returns its exit status or signal and its
+  output; [`with-program`][api-with-program] owns one that is still running.
+  [Owned programs](docs/operations.md#owned-programs).
 
 More: [operation contracts](docs/operations.md) ·
 [decoded configuration](docs/configuration.md)
@@ -630,6 +634,7 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-read-filter]: https://libtmux.org/lisp/reference/libtmux-json-read-filter/
 [api-resize-pane]: https://libtmux.org/lisp/reference/libtmux-resize-pane/
 [api-resize-window]: https://libtmux.org/lisp/reference/libtmux-resize-window/
+[api-run-program]: https://libtmux.org/lisp/reference/libtmux-run-program/
 [api-send-text]: https://libtmux.org/lisp/reference/libtmux-send-text/
 [api-session]: https://libtmux.org/lisp/reference/libtmux-session-type/
 [api-set-hook]: https://libtmux.org/lisp/reference/libtmux-set-hook/
@@ -644,6 +649,7 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-with-client]: https://libtmux.org/lisp/reference/libtmux-with-client/
 [api-with-connection]: https://libtmux.org/lisp/reference/libtmux-control-with-connection/
 [api-with-daemon]: https://libtmux.org/lisp/reference/libtmux-with-daemon/
+[api-with-program]: https://libtmux.org/lisp/reference/libtmux-with-program/
 [api-with-reconnection]: https://libtmux.org/lisp/reference/libtmux-control-with-reconnection/
 [api-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace/
 [api-write-filter]: https://libtmux.org/lisp/reference/libtmux-json-write-filter/

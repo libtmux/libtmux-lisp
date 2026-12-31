@@ -8,9 +8,22 @@
      :summary "Start a program in a pane from an executable and literal arguments that no shell reads."
      :minimum-version ,*minimum-tmux-version*
      :apis ("libtmux:new-session" "libtmux:new-window" "libtmux:split-pane"
-            "libtmux:respawn-pane" "libtmux:respawn-window")
+            "libtmux:respawn-pane" "libtmux:respawn-window"
+            "libtmux:start-program" "libtmux:run-program" "libtmux:with-program")
      :commands ((:name "new-session") (:name "new-window") (:name "split-window")
-                (:name "respawn-pane") (:name "respawn-window"))))
+                (:name "respawn-pane") (:name "respawn-window")))
+    (:feature :program-owned :name "Owned programs"
+     :summary "Run a program in a pane the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created."
+     :minimum-version ,*minimum-tmux-version*
+     :apis ("libtmux:start-program" "libtmux:wait-program" "libtmux:terminate-program"
+            "libtmux:close-program" "libtmux:run-program" "libtmux:with-program")
+     :commands ((:name "new-session" :flags ("-d" "-F" "-P" "-s"))
+                (:name "set-option" :flags ("-p"))
+                (:name "pipe-pane" :flags ("-O"))
+                (:name "respawn-pane" :flags ("-k"))
+                (:name "display-message" :flags ("-p"))
+                (:name "capture-pane" :flags ("-J" "-p" "-S"))
+                (:name "kill-session"))))
   "Features whose tmux release this library checks, in manifest order.
 The keyword names the feature in a refusal; lowercased, it is the feature's ID
 in capabilities.json. tools/documentation.lisp generates that file from here.")

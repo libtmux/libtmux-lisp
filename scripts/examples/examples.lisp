@@ -5,8 +5,8 @@
 ;;;
 ;;; Two groups run as separate children, each under scripts/test-processes with
 ;;; its 60-second cap and descendant check: "core" (assertions, tutorial,
-;;; quickstart, workspace command line, managed daemon, pane operations,
-;;; decoded configuration, and control on tmux 3.8 or newer) and
+;;; quickstart, workspace command line, managed daemon, pane operations, an
+;;; owned program, decoded configuration, and control on tmux 3.8 or newer) and
 ;;; "owned-workspace" (the owned-document command line and its example). Each
 ;;; example starts and stops its own daemon through the library. The combined
 ;;; evidence goes to dist/examples-evidence.json. LIBTMUX_TEST_TMUX selects a
@@ -297,6 +297,7 @@
               (put "workspace_cli" (run-workspace-cli context directory)))
             (example context "managed-daemon.lisp")
             (example context "drive-panes.lisp")
+            (example context "program.lisp")
             (example context "configuration.lisp")
             (if (control-example-p context)
                 (progn (example context "control.lisp" :directory (context-root context))

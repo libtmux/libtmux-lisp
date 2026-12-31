@@ -1,0 +1,242 @@
+(in-package #:libtmux.tests)
+
+(in-suite program-integration)
+
+(defmacro with-program-client ((client fixture) &body body)
+  "Like WITH-FIXTURE-CLIENT, with room for the several steps a program takes."
+  `(libtmux:with-client (,client :socket-path (fixture-socket ,fixture)
+                                :program (test-tmux-program)
+                                :config-file "/dev/null" :timeout 30)
+     ,@body))
+
+(defun fixture-panes (fixture)
+  (fixture-ok fixture "list-panes" "-a" "-F" "#{session_name} #{pane_id}"))
+
+(defclass reported-version-transport (libtmux.internal::subprocess-transport)
+  ((version :initarg :version))
+  (:documentation "Runs real tmux, but reports VERSION as the daemon's release."))
+
+(defmethod libtmux.internal::execute-command :around
+    ((transport reported-version-transport) argv &key &allow-other-keys)
+  (declare (ignore argv))
+  (let ((outcome (call-next-method)))
+    (flet ((rewrite (line)
+             (let ((fields (uiop:split-string line :separator '(#\Tab))))
+               (if (member (first fields) '("witness/1" "w/links/1" "w/panes/1" "w/clnts/1")
+                           :test #'string=)
+                   (format nil "~{~A~^	~}"
+                           (append (butlast fields) (list (slot-value transport 'version))))
+                   line))))
+      (setf (slot-value outcome 'libtmux::stdout)
+            (sb-ext:string-to-octets
+             (format nil "~{~A~^~%~}"
+                     (mapcar #'rewrite
+                             (uiop:split-string
+                              (sb-ext:octets-to-string (libtmux:outcome-stdout outcome)
+                                                       :external-format :latin-1)
+                              :separator '(#\Newline))))
+             :external-format :latin-1)))
+    outcome))
+
+(defclass delayed-transport (libtmux.internal::subprocess-transport)
+  ((delay :initarg :delay))
+  (:documentation "Runs real tmux after a pause, so a short deadline falls inside a read."))
+
+(defmethod libtmux.internal::execute-command :before
+    ((transport delayed-transport) argv &key &allow-other-keys)
+  (declare (ignore argv))
+  (sleep (slot-value transport 'delay)))
+
+(test owned-program-reports-exit-status-and-signal
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let ((result (libtmux:run-program
+                     client '("/bin/sh" "-c" "echo out; echo err >&2; exit 7"))))
+        (is (eql 7 (libtmux:result-exit-status result)))
+        (is (null (libtmux:result-signal result)))
+        ;; Standard output and standard error share the terminal.
+        (is (uiop:string-prefix-p (format nil "out~%err~%") (libtmux:result-output result)))
+        (is (equalp (sb-ext:string-to-octets (libtmux:result-output result) :external-format :utf-8)
+                    (libtmux:result-output-bytes result))))
+      (let ((result (libtmux:run-program client '("/bin/sh" "-c" "kill -TERM $$"))))
+        (is (null (libtmux:result-exit-status result)))
+        (is (eql 15 (libtmux:result-signal result)))))))
+
+(test owned-program-that-exits-at-once-is-still-observed
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (libtmux:with-program (program client '("/bin/true"))
+        ;; The process is long gone before this first read of its pane.
+        (libtmux:fetch-snapshot client)
+        (let ((result (libtmux:wait-program program)))
+          (is (eql 0 (libtmux:result-exit-status result)))
+          (is (null (libtmux:result-signal result)))
+          (is (eq :exited (libtmux:program-state program)))
+          (is (eq result (libtmux:wait-program program))))))))
+
+(test owned-program-pane-takes-input
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (libtmux:with-program
+          (program client '("/bin/sh" "-c" "read -r line; echo \"got <$line>\"; exit 3"))
+        (libtmux:send-text client (libtmux:program-pane program) "typed $HOME; x" :enter t)
+        (let ((result (libtmux:wait-program program)))
+          (is (eql 3 (libtmux:result-exit-status result)))
+          (is (search "got <typed $HOME; x>" (libtmux:result-output result))))))))
+
+(test owned-program-cleanup-removes-only-what-it-created
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let ((before (fixture-panes fixture)) (owner nil))
+        (is (equal (format nil "fixture %0~%") before))
+        (libtmux:with-program (program client '("/bin/sleep" "1000"))
+          (setf owner program)
+          (is (eq :running (libtmux:program-state program)))
+          (is (search (libtmux:id (libtmux:program-pane program)) (fixture-panes fixture)))
+          (is (= 2 (length (libtmux:fetch-sessions client)))))
+        (is (eq :closed (libtmux:program-state owner)))
+        (is (equal before (fixture-panes fixture)))
+        (is (null (multiple-value-list (libtmux:close-program owner))))
+        (is (null (libtmux:terminate-program owner)))
+        ;; A body that fails still releases the session, and keeps its error.
+        (signals libtmux:invalid-argument
+          (libtmux:with-program (program client '("/bin/sleep" "1000"))
+            (declare (ignorable program))
+            (error 'libtmux:invalid-argument :message "Body failure")))
+        (is (equal before (fixture-panes fixture)))
+        (is (zerop (nth-value 2 (fixture-command fixture "has-session" "-t" "fixture"))))))))
+
+(test owned-program-is-refused-below-the-tmux-floor
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let ((before (fixture-panes fixture)))
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance 'reported-version-transport :version "3.2a"))
+        (handler-case (progn (libtmux:start-program client '("/bin/true"))
+                             (fail "A tmux 3.2a daemon was not refused"))
+          (libtmux:unsupported-tmux (condition)
+            (is (search "3.3a or newer is required; found 3.2a"
+                        (libtmux:error-message condition)))
+            (is (eq :not-dispatched
+                    (libtmux:outcome-status (libtmux:error-outcome condition))))))
+        (signals libtmux:unsupported-tmux (libtmux:run-program client '("/bin/true")))
+        (is (equal before (fixture-panes fixture)))))))
+
+(test owned-program-gates-read-the-capability-registry
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let ((before (fixture-panes fixture)))
+        (dolist (feature '(:program-argv :program-owned))
+          (let ((libtmux.internal::*capability-registry*
+                  (mapcar (lambda (entry)
+                            (if (eq feature (getf entry :feature))
+                                (list* :minimum-version "99.0" entry)
+                                entry))
+                          libtmux.internal::*capability-registry*)))
+            (handler-case (progn (libtmux:start-program client '("/bin/true"))
+                                 (fail "~S was not gated" feature))
+              (libtmux:unsupported-capability (condition)
+                (is (eq feature (libtmux:error-feature condition)))
+                (is (equal "99.0" (libtmux:error-required-version condition)))))))
+        (is (equal before (fixture-panes fixture)))
+        (is (eql 0 (libtmux:result-exit-status (libtmux:run-program client '("/bin/true")))))))))
+
+(test owned-program-receives-literal-argv
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let* ((directory (namestring (fixture-directory fixture)))
+             (record (concatenate 'string directory "argv"))
+             (arguments '("a b" "$HOME" "" "x;" ";" "#{pane_id}" "it's \"quoted\"" "\\" "λ"))
+             (result (libtmux:run-program
+                      client
+                      (list* "/bin/sh" "-c"
+                             "out=$1; shift; for a in \"$@\"; do printf '<%s>\\n' \"$a\"; done >\"$out\""
+                             "sh" record arguments))))
+        (is (eql 0 (libtmux:result-exit-status result)))
+        (is (equal (format nil "~{<~A>~%~}" arguments)
+                   (uiop:read-file-string (sb-ext:parse-native-namestring record)))))
+      ;; One element is an executable, not shell text: this name would not
+      ;; survive a shell.
+      (let ((script (concatenate 'string (namestring (fixture-directory fixture))
+                                 "one $HOME; exit 9")))
+        (with-open-file (stream (sb-ext:parse-native-namestring script) :direction :output)
+          (format stream "#!/bin/sh~%exit 5~%"))
+        (sb-posix:chmod script #o700)
+        (is (eql 5 (libtmux:result-exit-status (libtmux:run-program client (list script))))))
+      (signals libtmux:invalid-argument (libtmux:start-program client '()))
+      (signals libtmux:invalid-argument (libtmux:start-program client '("-x")))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test owned-program-wait-is-bounded-and-terminate-signals
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (libtmux:with-program (program client '("/bin/sleep" "1000"))
+        (let ((pane (libtmux:program-pane program))
+              (transport (slot-value client 'libtmux::transport)))
+          ;; Every tmux launch outlasts this wait, so its deadline falls
+          ;; inside a read.
+          (setf (slot-value client 'libtmux::transport)
+                (make-instance 'delayed-transport :delay 1/5))
+          (signals libtmux:deadline-exceeded (libtmux:wait-program program :timeout 1/10))
+          (setf (slot-value client 'libtmux::transport) transport)
+          (let ((token (libtmux:make-cancellation-token)))
+            (libtmux:cancel token)
+            (signals libtmux:command-cancelled
+              (libtmux:wait-program program :cancel-token token)))
+          ;; Neither refusal to wait longer ends the program or its owner, or
+          ;; costs the client a capture it handed out before.
+          (is (eq :running (libtmux:program-state program)))
+          (is (stringp (libtmux:capture-pane client pane)))
+          ;; A client that starts a new generation refuses that capture. The
+          ;; owner finds its session again by name.
+          (libtmux.internal::invalidate-client-generation client)
+          (signals libtmux:stale-target (libtmux:capture-pane client pane)))
+        (signals libtmux:invalid-argument (libtmux:terminate-program program :signal :hup))
+        (is (eq t (libtmux:terminate-program program)))
+        (is (stringp (libtmux:capture-pane client (libtmux:program-pane program))))
+        (let ((result (libtmux:wait-program program)))
+          (is (null (libtmux:result-exit-status result)))
+          (is (eql 15 (libtmux:result-signal result))))
+        (is (null (libtmux:terminate-program program)))))))
+
+(test owned-program-output-is-bounded
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (let ((lines "i=0; while [ $i -lt 1500 ]; do echo \"line-$i $1\"; i=$((i+1)); done")
+            (padding (make-string 60 :initial-element #\.)))
+        (libtmux:with-program (program client (list "/bin/sh" "-c" lines "sh" padding)
+                                       :height 10)
+          ;; About 100,000 bytes of history exceed this byte bound; the owner
+          ;; stays usable, and a narrower read succeeds.
+          (signals libtmux:output-limit-exceeded
+            (libtmux:wait-program program :output-limit 20000))
+          (is (eq :running (libtmux:program-state program)))
+          (let ((output (libtmux:result-output
+                         (libtmux:wait-program program :history-lines 5 :output-limit 20000))))
+            (is (search "line-1499 " output))
+            (is (search "line-1487 " output))
+            (is (not (search "line-1480 " output)))))))))
+
+(test owned-program-start-and-cleanup-failures-keep-the-owner
+  (let ((owner nil))
+    (with-tmux-fixture (fixture)
+      (with-program-client (client fixture)
+        ;; A placeholder that exits takes the new session with it mid-start.
+        (let ((libtmux.internal::*program-placeholder* '("/bin/true")))
+          (handler-case (progn (libtmux:start-program client '("/bin/sleep" "1000"))
+                               (fail "The start did not fail"))
+            (libtmux:program-start-failed (condition)
+              (is (typep (libtmux:error-cause condition) 'libtmux:stale-target))
+              (is (eq :closed (libtmux:program-state (libtmux:error-program condition)))))))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))
+        (setf owner (libtmux:start-program client '("/bin/sleep" "1000"))))
+      ;; The client is closed, so the session cannot be removed yet.
+      (handler-case (progn (libtmux:close-program owner) (fail "Cleanup did not fail"))
+        (libtmux:program-cleanup-failed (condition)
+          (is (eq owner (libtmux:error-program condition)))
+          (is (typep (libtmux:error-cause condition) 'libtmux:client-closed))))
+      (is (eq :running (libtmux:program-state owner)))
+      (is (= 1 (length (libtmux:program-cleanup-failures owner)))))
+    ;; The fixture's daemon has exited; nothing of the program remains.
+    (is (null (multiple-value-list (libtmux:close-program owner))))
+    (is (eq :closed (libtmux:program-state owner)))))

@@ -27,6 +27,7 @@ needed.
 | `send-text`, `send-keys`, `send-prefix` | Pane; command outcome for the send request |
 | `respawn-pane`, `respawn-window` | Physical target; explicit process replacement and optional captured result |
 | `pipe-pane` | Pane; explicit shell source, direction and daemon-owned pipe |
+| [`run-program`](api.md#run-program-function), [`start-program`](api.md#start-program-function) | Selected live daemon; a program in a session of its own, as a result or an owner |
 | [`switch-client`](api.md#switch-client-function) | Captured terminal client and destination session; outcome with optional replacement |
 | [`detach-client`](api.md#detach-client-function), [`refresh-client`](api.md#refresh-client-function), [`suspend-client`](api.md#suspend-client-function), [`lock-client`](api.md#lock-client-function) | Captured terminal client; outcome acknowledging the request |
 | [`lock-session`](api.md#lock-session-function), [`lock-server`](api.md#lock-server-function) | Frontends attached to a captured session or the addressed daemon; request outcome |
@@ -494,6 +495,74 @@ Respawn:
 - tmux owns the pipe child. Closing the library client leaves it running.
 - Replacing or explicitly closing the pipe releases the pane's connection to
   that child.
+
+## Owned programs
+
+`run-program` runs an executable with literal arguments and returns how it
+ended. `start-program` returns the owner instead, and `with-program` closes
+that owner on every exit.
+
+Full program (ASDF loading, entry point):
+[program.lisp](../examples/program.lisp).
+
+<!-- example:program -->
+```lisp
+(defun run-owned-programs (&key (program "tmux"))
+  "Run one program to its exit and stop another; return what each reported."
+  (libtmux:with-daemon (daemon :program program)
+    (libtmux:with-client (client :program (libtmux:daemon-program daemon)
+                                 :socket-path
+                                 (libtmux:daemon-socket-path daemon))
+      (let ((result (libtmux:run-program
+                     client '("/bin/sh" "-c" "echo built; exit 7"))))
+        (list (libtmux:result-exit-status result)
+              (libtmux:result-output result)
+              (libtmux:with-program (owner client '("/bin/sleep" "600"))
+                (libtmux:terminate-program owner)
+                (libtmux:result-signal (libtmux:wait-program owner))))))))
+```
+<!-- /example -->
+
+- The program runs in a new detached session with a unique name, in that
+  session's one pane. Closing the owner removes that session and nothing else.
+  If it was the daemon's last session, tmux's `exit-empty` option then ends
+  the daemon, as for any last session.
+- The owner finds its session again by that name when the client has started
+  a new generation, for example after another operation was interrupted.
+  `program-pane` then returns the new capture. Renaming the session takes that
+  away: the owner then reports the session as gone.
+- Arguments are argv, as in creation: no shell reads them.
+- `wait-program` returns a `program-result`. `result-exit-status` is the exit
+  status, or `result-signal` the signal that ended the program; a nonzero
+  status is a result, not a condition.
+- `result-output` is the final screen with up to `:history-lines` lines above
+  it, as tmux rendered them: standard output and standard error merged, and
+  the screen's blank rows kept. `:output-limit` bounds the bytes read, and
+  tmux's `history-limit` bounds the lines that exist.
+- The pane outlives its process, so a program that exits at once is still
+  reported. tmux reports a program it cannot execute as exit status 1.
+- Waiting reads the retained pane at intervals that grow from 20 milliseconds
+  to one second. Blocking on the exit instead needs tmux 3.8's `wait-for`
+  events; reading the pane works from tmux 3.3a.
+- A wait that reaches its `:timeout` signals `deadline-exceeded` and a
+  cancelled one `command-cancelled`. Either leaves the program running and the
+  owner open. `run-program` closes its owner then, which hangs up the program.
+- The timeout and the token act between reads. A read in progress finishes
+  first, within the client's own timeout, so a wait that gives up leaves the
+  client's other captures valid.
+- `terminate-program` sends `:term` or `:kill` to the program's process group
+  and returns at once; `wait-program` then reports the signal.
+- `program-pane` supplies the pane for `send-text`, `send-keys` and
+  `capture-pane` while the program runs.
+- Closing a program that is still running hangs up its terminal. A program
+  that ignores the hangup can outlive its pane; terminate it first when that
+  matters.
+- A failure after the session exists signals `program-start-failed`, and a
+  session that cannot be removed `program-cleanup-failed`. Both carry the
+  owner in `error-program`, and `close-program` can be retried.
+- Before tmux 3.7 an exited pane drops output that tmux had not read yet,
+  unless the pane has a pipe. On those releases the pane gets a pipe to
+  `/dev/null` before the program starts, so the final screen is complete.
 
 ## Buffers
 

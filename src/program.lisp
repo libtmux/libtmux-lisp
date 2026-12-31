@@ -1,0 +1,577 @@
+(in-package #:libtmux.internal)
+
+(defparameter *program-placeholder* '("/bin/sh" "-c" "read -r _")
+  "Holds the new pane open until its options are set and the program replaces it.")
+
+(defparameter *program-status-format*
+  "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}")
+
+(defparameter *unread-output-kept-from* "3.7"
+  "The first tmux release that keeps an exited pane until its output is read.
+Earlier ones wait only for a pane that has a pipe; without one they drop what
+the program wrote just before it exited. A pipe to nowhere repairs that.")
+
+(defclass libtmux:program ()
+  ((lock :initform (make-lock "owned program"))
+   (client :initarg :client)
+   (name :initarg :name)
+   (session :initform nil)
+   (pane :initform nil)
+   (daemon :initform nil)
+   (state :initform :running)
+   (result :initform nil)
+   (cleanup-failures :initform nil))
+  (:documentation "A program this library started in a tmux session of its own.
+START-PROGRAM creates the session and its one pane; CLOSE-PROGRAM or
+WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
+started with, and its calls share that client's one-operation lease.
+WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
+TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
+capture operations. An owner whose cleanup failed stays open for another
+CLOSE-PROGRAM.
+See also: LIBTMUX:START-PROGRAM, LIBTMUX:RUN-PROGRAM, LIBTMUX:WITH-PROGRAM,
+LIBTMUX:WAIT-PROGRAM, LIBTMUX:CLOSE-PROGRAM."))
+
+(defclass libtmux:program-result ()
+  ((exit-status :initarg :exit-status)
+   (signal :initarg :signal)
+   (output :initarg :output))
+  (:documentation "How an owned program ended and what its pane showed then.
+Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
+a result, not a condition. The output is what tmux rendered: the final screen
+and the history lines the wait asked for, with standard output and standard
+error merged by the terminal. Readers return owned values without I/O.
+See also: LIBTMUX:WAIT-PROGRAM, LIBTMUX:RESULT-EXIT-STATUS,
+LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT."))
+
+(defmethod print-object ((program libtmux:program) stream)
+  (print-unreadable-object (program stream :type t :identity t)
+    (write-string (symbol-name (libtmux:program-state program)) stream)))
+
+(defun call-with-program-lock (program function)
+  (call-with-lock (slot-value program 'lock) function))
+
+(defun parse-program-status (text)
+  "Decode *PROGRAM-STATUS-FORMAT*; return dead flag, exit status, signal and PID.
+Tmux prints a signal as a number, or as a name where the platform has one."
+  (let ((fields (uiop:split-string (string-right-trim '(#\Newline) text) :separator "|")))
+    (unless (= 4 (length fields))
+      (error 'libtmux:decoding-error :message "Tmux did not print the program's pane status"))
+    (flet ((digits (field)
+             (and (plusp (length field)) (every #'digit-char-p field) (parse-integer field))))
+      (destructuring-bind (dead status signal pid) fields
+        (values (string= dead "1") (digits status)
+                (and (plusp (length signal)) (or (digits signal) signal))
+                (digits pid))))))
+
+(defun program-limits (program timeout output-limit)
+  (let* ((client (slot-value program 'client))
+         (timeout (or timeout (slot-value client 'libtmux::timeout)))
+         (output-limit (or output-limit (slot-value client 'libtmux::output-limit))))
+    (check-limits timeout output-limit)
+    (values timeout output-limit)))
+
+(defun program-options (token deadline output-limit)
+  (list :cancel-token token :timeout (max 0 (- deadline (monotonic-seconds)))
+        :output-limit output-limit))
+
+(defun adopt-program-session (program session)
+  "Record a fresh capture of the session and of the pane the program runs in."
+  (let* ((known (slot-value program 'pane))
+         (pane (loop for window across (libtmux:windows session)
+                     thereis (find-if (lambda (pane)
+                                        (or (null known)
+                                            (equal (libtmux:id known) (libtmux:id pane))))
+                                      (libtmux:panes window)))))
+    (call-with-program-lock
+     program
+     (lambda ()
+       (setf (slot-value program 'session) session)
+       (when pane (setf (slot-value program 'pane) pane))))
+    t))
+
+(defun refresh-program (program options)
+  "Capture the session again by the unique name this owner gave it.
+Return true when it still exists."
+  (let ((session (find (slot-value program 'name)
+                       (apply #'libtmux:fetch-sessions (slot-value program 'client) options)
+                       :key #'libtmux:name :test #'equal)))
+    (and session (adopt-program-session program session))))
+
+(defun call-with-current-program (program token deadline output-limit function)
+  "Call FUNCTION with step options; after a stale capture, refresh and retry once.
+A client that lost its daemon witness, as after an interrupted read, starts a
+new generation and refuses every earlier capture. Nothing was dispatched then,
+and the unique session name still identifies what this owner created."
+  (flet ((options () (program-options token deadline output-limit)))
+    (handler-case (funcall function (options))
+      (libtmux:stale-target (condition)
+        (if (refresh-program program (options))
+            (funcall function (options))
+            (error condition))))))
+
+(defun program-read-deadline (program)
+  "Return the deadline of one read during a wait: the client's own timeout.
+A wait's deadline and token act between reads. A read cut short can cost the
+client its daemon witness, and with it every capture the client has handed out."
+  (+ (monotonic-seconds) (slot-value (slot-value program 'client) 'libtmux::timeout)))
+
+(defun program-status (program token deadline output-limit)
+  (call-with-current-program
+   program token deadline output-limit
+   (lambda (options)
+     (let ((pane (slot-value program 'pane)))
+       (parse-program-status
+        (apply #'printed-command (slot-value program 'client)
+               (list "display-message" "-p" "-t" (physical-target pane :pane)
+                     *program-status-format*)
+               :targets (list pane) options))))))
+
+(defun record-program-cleanup-failure (program condition)
+  (call-with-program-lock
+   program
+   (lambda ()
+     (let ((failures (cons condition (slot-value program 'cleanup-failures))))
+       (setf (slot-value program 'cleanup-failures)
+             (subseq failures 0 (min 16 (length failures))))))))
+
+(defun witness-descriptor (witness)
+  "Return a new pidfd for WITNESS's daemon, or NIL when it has already exited.
+The witness's own descriptor still reports a live process after the open, so
+the PID was not reused."
+  (let ((fd (open-process-descriptor (server-witness-pid witness))))
+    (cond ((null fd) nil)
+          ((poll-owned (list (list :daemon (server-witness-fd witness) :input)) 0)
+           (close-descriptor fd)
+           nil)
+          (t fd))))
+
+(defun program-daemon-gone-p (program)
+  "True once the daemon that held PROGRAM's session has exited, taking it along."
+  (call-with-program-lock
+   program
+   (lambda ()
+     (let ((fd (slot-value program 'daemon)))
+       (and fd (poll-owned (list (list :daemon fd :input)) 0) t)))))
+
+(defun retire-program (program state)
+  (call-with-program-lock
+   program
+   (lambda ()
+     (let ((fd (shiftf (slot-value program 'daemon) nil)))
+       (when fd (close-descriptor fd)))
+     (when state (setf (slot-value program 'state) state)))))
+
+(defun close-owned-program (program timeout)
+  (unless (eq :closed (libtmux:program-state program))
+    (multiple-value-bind (timeout output-limit) (program-limits program timeout nil)
+      (let ((client (slot-value program 'client))
+            (deadline (+ (monotonic-seconds) timeout)))
+        (handler-case
+            (unless (program-daemon-gone-p program)
+              (when (or (slot-value program 'session)
+                        (refresh-program program (program-options nil deadline output-limit)))
+                (handler-case
+                    (call-with-current-program
+                     program nil deadline output-limit
+                     (lambda (options)
+                       (apply #'libtmux:kill-session client (slot-value program 'session)
+                              options)))
+                  ;; No capture finds the session any more: it is already gone.
+                  (libtmux:stale-target () nil))))
+          (error (condition)
+            ;; A daemon that exited meanwhile left nothing to remove.
+            (unless (program-daemon-gone-p program)
+              (record-program-cleanup-failure program condition)
+              (error 'libtmux:program-cleanup-failed
+                     :resource program :cause condition :client client
+                     :message (format nil "Cannot remove the program's session: ~A"
+                                      condition)))))
+        (retire-program program :closed))))
+  (values))
+
+(defun call-with-program-scope (program function)
+  (let ((normal nil))
+    (unwind-protect
+         (multiple-value-prog1 (funcall function program) (setf normal t))
+      (handler-case (libtmux:close-program program)
+        ;; CLOSE-PROGRAM retains the failure on the owner before signalling.
+        (error (condition) (when normal (error condition)))))))
+
+(defun run-owned-program (program function)
+  "Call FUNCTION with PROGRAM, close it and return FUNCTION's value.
+Nothing else holds the owner, so a failure of FUNCTION whose cleanup also fails
+is reported through the cleanup condition, which carries both."
+  (let ((settled nil))
+    (unwind-protect
+         (let ((result
+                 (handler-case (funcall function program)
+                   (error (primary)
+                     (setf settled t)
+                     (handler-case (libtmux:close-program program)
+                       (error ()
+                         (error 'libtmux:program-cleanup-failed
+                                :resource program :cause primary
+                                :client (slot-value program 'client)
+                                :message (format nil "The run failed and its session remains: ~A"
+                                                 primary))))
+                     (error primary)))))
+           (setf settled t)
+           (libtmux:close-program program)
+           result)
+      (unless settled
+        (handler-case (libtmux:close-program program) (error () nil))))))
+
+(defun start-owned-program (client argv cwd environment width height
+                            cancel-token timeout output-limit)
+  (setf timeout (or timeout (slot-value client 'libtmux::timeout))
+        output-limit (or output-limit (slot-value client 'libtmux::output-limit)))
+  (check-limits timeout output-limit)
+  ;; Validate every argument before the first effect.
+  (creation-options cwd environment argv nil t nil)
+  (let* ((program (make-instance
+                   'libtmux:program
+                   :client client
+                   :name (format nil "libtmux-program-~32,'0X"
+                                 (random (ash 1 128) (make-random-state t)))))
+         (creation (append (list "new-session" "-d" "-P" "-F" "#{session_id}"
+                                 "-s" (slot-value program 'name))
+                           (when width (list "-x" (integer-argument width 1 65535 "Width")))
+                           (when height (list "-y" (integer-argument height 1 65535 "Height")))
+                           (creation-options cwd nil *program-placeholder* nil t nil)))
+         (deadline (+ (monotonic-seconds) timeout))
+         (version nil))
+    (labels ((limits () (program-options cancel-token deadline output-limit))
+             (fail (condition)
+               (handler-case (libtmux:close-program program) (error () nil))
+               (error 'libtmux:program-start-failed
+                      :program program :cause condition :client client
+                      :message (format nil "Cannot start the program: ~A" condition)))
+             (dispatched-p (condition)
+               (let ((outcome (libtmux:error-outcome condition)))
+                 (and outcome (not (eq :not-dispatched (libtmux:outcome-status outcome)))))))
+      (let ((outcome (handler-case
+                         (let* ((outer *dispatch-context-check*)
+                                (*dispatch-context-check*
+                                  ;; Runs under the client's lease, after preflight
+                                  ;; accepted the daemon and before the dispatch.
+                                  (lambda (client witness targets)
+                                    (when outer (funcall outer client witness targets))
+                                    (dolist (feature '(:program-argv :program-owned))
+                                      (check-command-capability
+                                       client feature (capability-minimum-version feature)))
+                                    (setf version (server-witness-version witness)
+                                          (slot-value program 'daemon)
+                                          (witness-descriptor witness)))))
+                           (apply #'perform-command client nil creation
+                                  :observe (observe-created :session) (limits)))
+                       (libtmux:libtmux-error (condition)
+                         ;; A refusal before dispatch created nothing to own.
+                         (cond ((dispatched-p condition) (fail condition))
+                               (t (retire-program program :closed) (error condition))))))
+            (settled nil))
+        (unwind-protect
+             (handler-case
+                 (let* ((session (libtmux:outcome-value outcome))
+                        (pane (and (if session
+                                       (adopt-program-session program session)
+                                       (refresh-program program (limits)))
+                                   (slot-value program 'pane))))
+                   (unless pane
+                     (error 'libtmux:stale-target :client client :outcome outcome
+                            :message "The program's session is gone"))
+                   ;; Retention precedes the program, so no exit can be missed;
+                   ;; an empty format keeps tmux's notice out of the output.
+                   (dolist (option '(("remain-on-exit" "on") ("remain-on-exit-format" "")))
+                     (apply #'perform-command client (list pane)
+                            (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
+                            (limits)))
+                   (unless (version-at-least-p version *unread-output-kept-from*)
+                     (apply #'libtmux:pipe-pane client pane
+                            :shell-command "exec cat >/dev/null" (limits)))
+                   (respawn-entity client pane :pane t cwd environment argv nil t nil nil
+                                   (limits))
+                   (setf settled t)
+                   program)
+               (error (condition) (setf settled t) (fail condition)))
+          (unless settled
+            (handler-case (libtmux:close-program program) (error () nil))))))))
+
+(defun call-with-pause (token function)
+  "Call FUNCTION with a pause of SECONDS that returns true once TOKEN is cancelled."
+  (if (null token)
+      (funcall function (lambda (seconds) (poll-owned nil seconds) nil))
+      (let ((wake (cancellation-event-open)) (registered nil))
+        (when (minusp wake)
+          (error 'libtmux:command-failed
+                 :message "Cannot allocate the wait's cancellation descriptor"))
+        (unwind-protect
+             (progn
+               (setf registered (register-token token wake))
+               (funcall function
+                        (lambda (seconds)
+                          (or (not registered)
+                              (and (poll-owned (list (list :cancel wake :input)) seconds) t)
+                              (libtmux:cancelled-p token)))))
+          (if registered (retire-token token wake) (close-descriptor wake))))))
+
+(defun await-program-exit (program token deadline output-limit)
+  "Read the retained pane until tmux reports how its process ended.
+Tmux can close the terminal before it reaps the process, so a dead pane without
+a status or signal is not finished. Waits between reads grow to one second.
+DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
+  (let ((client (slot-value program 'client)))
+    (flet ((cancelled ()
+             (error 'libtmux:command-cancelled :client client
+                    :message "The wait for the program was cancelled")))
+      (call-with-pause
+       token
+       (lambda (pause)
+         (loop for interval = 1/50 then (min 1 (* 2 interval))
+               do (when (and token (libtmux:cancelled-p token)) (cancelled))
+                  (multiple-value-bind (dead status signal)
+                      (program-status program nil (program-read-deadline program)
+                                      output-limit)
+                    (when (and dead (or status signal))
+                      (return (values status signal))))
+                  (let ((remaining (- deadline (monotonic-seconds))))
+                    (unless (plusp remaining)
+                      (error 'libtmux:deadline-exceeded :client client
+                             :message "The program had not exited by the wait deadline"))
+                    (when (funcall pause (min interval remaining)) (cancelled)))))))))
+
+(defun await-owned-program (program token timeout history-lines output-limit)
+  (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
+    (integer-argument history-lines 0 2147483647 "History lines")
+    (multiple-value-bind (state result)
+        (call-with-program-lock
+         program (lambda () (values (slot-value program 'state) (slot-value program 'result))))
+      (cond
+        (result result)
+        ((eq state :closed)
+         (invalid-argument "The program is closed and retained no result"))
+        (t
+         (let ((deadline (+ (monotonic-seconds) timeout)))
+           (multiple-value-bind (status signal)
+               (await-program-exit program token deadline output-limit)
+             (let ((result (make-instance
+                            'libtmux:program-result
+                            :exit-status status :signal signal
+                            :output (call-with-current-program
+                                     program nil (program-read-deadline program)
+                                     output-limit
+                                     (lambda (options)
+                                       (apply #'libtmux:capture-pane-bytes
+                                              (slot-value program 'client)
+                                              (slot-value program 'pane)
+                                              :start (- history-lines) :join-lines t
+                                              options))))))
+               (call-with-program-lock
+                program
+                (lambda ()
+                  (when (eq :running (slot-value program 'state))
+                    (setf (slot-value program 'state) :exited))
+                  (or (slot-value program 'result)
+                      (setf (slot-value program 'result) result))))))))))))
+
+(defun terminate-owned-program (program signal token timeout output-limit)
+  (let ((number (case signal
+                  (:term 15) (:kill 9)
+                  (otherwise (invalid-argument "Signal must be :term or :kill")))))
+    (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
+      (when (eq :running (libtmux:program-state program))
+        (let ((deadline (+ (monotonic-seconds) timeout)))
+          (flet ((status ()
+                   (multiple-value-bind (dead status signal pid)
+                       (program-status program token deadline output-limit)
+                     (declare (ignore status signal))
+                     (and (not dead) pid))))
+            (let* ((pid (status))
+                   (fd (and pid (open-process-descriptor pid))))
+              (when fd
+                (unwind-protect
+                     ;; The same live PID on both sides of the open proves that
+                     ;; the descriptor names the pane's process, not a reused PID.
+                     (and (eql pid (status)) (signal-process-group fd number))
+                  (close-descriptor fd))))))))))
+
+(in-package #:libtmux)
+
+(defgeneric error-program (condition)
+  (:documentation "Return the program owner retained by a start or cleanup failure.
+The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return. No I/O.
+See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-CLEANUP-FAILURES."))
+
+(define-condition program-start-failed (libtmux-error)
+  ((program :initarg :program :reader error-program))
+  (:documentation "A program's session was created but the program was not started.
+START-PROGRAM tries to remove the session before signalling. ERROR-CAUSE keeps
+the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
+in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
+anything was created signals its own condition instead of this one.
+See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
+
+(define-condition program-cleanup-failed (cleanup-failed)
+  ((resource :initarg :resource :reader error-program))
+  (:documentation "An owned program's session could not be removed; retry is safe.
+ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
+PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
+See also: ERROR-PROGRAM, PROGRAM-CLEANUP-FAILURES, CLOSE-PROGRAM."))
+
+(defun program-state (program)
+  "Return PROGRAM's last observed lifecycle state without I/O.
+:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
+a result, and :CLOSED that the session was removed.
+See also: WAIT-PROGRAM, CLOSE-PROGRAM."
+  (libtmux.internal::call-with-program-lock
+   program (lambda () (slot-value program 'libtmux.internal::state))))
+
+(defun program-pane (program)
+  "Return the captured pane PROGRAM runs in, or NIL if none was observed. No I/O.
+Pass it with the program's client to SEND-TEXT, SEND-KEYS or CAPTURE-PANE while
+the program runs. It identifies the pane; its captured fields predate the
+program, so use REFRESH for current ones. It is stale after CLOSE-PROGRAM.
+See also: START-PROGRAM, SEND-TEXT, CAPTURE-PANE, REFRESH."
+  (slot-value program 'libtmux.internal::pane))
+
+(defun program-cleanup-failures (program)
+  "Return a fresh vector of PROGRAM's retained cleanup conditions. No I/O.
+Conditions are shared diagnostics, newest first, bounded to sixteen entries.
+See also: CLOSE-PROGRAM, PROGRAM-CLEANUP-FAILED, WITH-PROGRAM."
+  (libtmux.internal::call-with-program-lock
+   program (lambda () (coerce (slot-value program 'libtmux.internal::cleanup-failures)
+                              'simple-vector))))
+
+(defun result-exit-status (result)
+  "Return the program's exit status, or NIL when a signal ended it. No I/O.
+See also: RESULT-SIGNAL, WAIT-PROGRAM."
+  (slot-value result 'libtmux.internal::exit-status))
+
+(defun result-signal (result)
+  "Return the signal that ended the program, or NIL when it exited. No I/O.
+The value is the signal number tmux reported, or a fresh copy of its name on a
+platform where tmux prints names.
+See also: RESULT-EXIT-STATUS, TERMINATE-PROGRAM."
+  (let ((signal (slot-value result 'libtmux.internal::signal)))
+    (if (stringp signal) (copy-seq signal) signal)))
+
+(defun result-output-bytes (result)
+  "Return a fresh octet vector of the output tmux rendered. No I/O.
+See also: RESULT-OUTPUT, WAIT-PROGRAM."
+  (copy-seq (slot-value result 'libtmux.internal::output)))
+
+(defun result-output (result)
+  "Return the rendered output as strict UTF-8 text. No I/O.
+Rows are separated by newlines and the screen's blank rows are kept. Invalid
+UTF-8 signals DECODING-ERROR; use RESULT-OUTPUT-BYTES to keep the bytes.
+See also: RESULT-OUTPUT-BYTES, WAIT-PROGRAM."
+  (libtmux.internal::strict-text (slot-value result 'libtmux.internal::output)))
+
+(defun start-program (client argv &key cwd environment width height
+                                    cancel-token timeout output-limit)
+  "Start ARGV in a new detached session of its own and return its PROGRAM owner.
+ARGV is a nonempty list or vector of strings: an executable and its literal
+arguments. No shell reads them, so spaces, dollars, semicolons and empty strings
+arrive unchanged, and a one-element ARGV runs that executable. CWD is a literal
+directory and ENVIRONMENT a list or vector of (name . value) string pairs for
+the program. WIDTH and HEIGHT are the pane's cell dimensions through 65535;
+omit them for tmux's default size.
+
+The session gets a unique name and holds a placeholder until the pane is set to
+outlive its process; then the program replaces the placeholder. Before tmux 3.7
+the pane also gets a pipe to /dev/null, because those releases drop an exited
+pane's unread output unless it has a pipe. Nothing else on the daemon is
+changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each
+step's I/O. Arguments are checked before any effect. Tmux reports a program it
+cannot execute as exit status 1, not as an error here.
+
+A daemon below this library's tmux floor signals UNSUPPORTED-TMUX, and one
+below a registered requirement UNSUPPORTED-CAPABILITY, before a session is
+created. A failure after the session exists removes it and signals
+PROGRAM-START-FAILED; no step is retried.
+See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
+RUN-PROGRAM."
+  (check-type client client)
+  (libtmux.internal::start-owned-program
+   client argv cwd environment width height cancel-token timeout output-limit))
+
+(defun wait-program (program &key cancel-token timeout (history-lines 2000) output-limit)
+  "Wait until PROGRAM has exited and return its PROGRAM-RESULT.
+Reads the exit status or signal that tmux keeps on the retained pane, at
+intervals that grow from 20 milliseconds to one second, then captures the final
+screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
+bytes; tmux's own history-limit bounds how many lines exist to read. A program
+that exits at once is still reported, because the pane outlives it.
+
+TIMEOUT, by default the client's, bounds the whole wait. Reaching it signals
+DEADLINE-EXCEEDED and cancelling CANCEL-TOKEN signals COMMAND-CANCELLED; either
+leaves PROGRAM running and its owner open, so the wait can be repeated. Both
+act between reads: a read in progress finishes first, within the client's own
+timeout, so the wait never costs the client the captures it has handed out. A
+pane or daemon that disappeared signals STALE-TARGET. The first completed wait
+fixes the result; later calls return it without I/O.
+See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
+  (check-type program program)
+  (check-type cancel-token (or null cancellation-token))
+  (libtmux.internal::await-owned-program
+   program cancel-token timeout history-lines output-limit))
+
+(defun terminate-program (program &key (signal :term) cancel-token timeout output-limit)
+  "Send SIGNAL to PROGRAM's process group; return true when it was sent.
+SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
+already exited or its owner is closed. The pane's process is checked before and
+after a process descriptor is opened, so a reused PID is never signalled. This
+does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+ignore :TERM, and a descendant that left the process group is not reached.
+See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL."
+  (check-type program program)
+  (libtmux.internal::terminate-owned-program
+   program signal cancel-token timeout output-limit))
+
+(defun close-program (program &key timeout)
+  "Remove the session PROGRAM's start created; return no values.
+Only that session and its pane are removed; every other session, window and
+pane stays. A program still running loses its terminal, which hangs up its
+foreground process group; one that ignores the hangup can outlive its pane, so
+use TERMINATE-PROGRAM first when that matters. Idempotent after success, and a
+session that is already gone counts as removed. TIMEOUT, by default the
+client's, is one deadline for the removal. Failure signals
+PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
+still be open.
+See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM."
+  (check-type program program)
+  (libtmux.internal::close-owned-program program timeout))
+
+(defun run-program (client argv &key cwd environment width height (history-lines 2000)
+                                  cancel-token timeout output-limit)
+  "Run ARGV to completion in a session of its own and return its PROGRAM-RESULT.
+Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
+TIMEOUT, by default the client's, is one deadline for starting and waiting; the
+cleanup that follows has its own bound. A nonzero exit status is a result. On a
+deadline, a cancellation or any other failure the session is removed, which
+hangs up a program that is still running, and the failure is signalled. If that
+cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the original
+failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."
+  (check-type client client)
+  (let* ((timeout (or timeout (slot-value client 'timeout)))
+         (deadline (+ (libtmux.internal::monotonic-seconds) timeout)))
+    (libtmux.internal::run-owned-program
+     (start-program client argv :cwd cwd :environment environment :width width :height height
+                                :cancel-token cancel-token :timeout timeout
+                                :output-limit output-limit)
+     (lambda (program)
+       (wait-program program :cancel-token cancel-token :history-lines history-lines
+                             :timeout (max 0 (- deadline (libtmux.internal::monotonic-seconds)))
+                             :output-limit output-limit)))))
+
+(defmacro with-program ((name client argv &rest options) &body body)
+  "Bind NAME to a program started from ARGV and close it on every exit.
+OPTIONS are START-PROGRAM's keyword options. Body declarations and multiple
+values are preserved, and so is the primary nonlocal exit. A cleanup failure
+after normal completion signals PROGRAM-CLEANUP-FAILED; during another exit it
+is retained in PROGRAM-CLEANUP-FAILURES.
+See also: START-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, RUN-PROGRAM."
+  (let ((owner (gensym "PROGRAM")))
+    `(let ((,owner (start-program ,client ,argv ,@options)))
+       (libtmux.internal::call-with-program-scope ,owner (lambda (,name) ,@body)))))

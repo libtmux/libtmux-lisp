@@ -143,6 +143,7 @@
 (defparameter *index-groups*
   '(("Connect and manage lifetime" "client")
     ("Start and stop owned daemons" "daemon")
+    ("Run owned programs" "program")
     ("Acquire, traverse and project captured graphs" "capture" "model")
     ("Inspect outcomes and cancel work" "transport")
     ("Create sessions, windows and panes" "creation")

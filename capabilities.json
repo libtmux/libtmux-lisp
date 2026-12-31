@@ -17,7 +17,10 @@
         "libtmux:new-window",
         "libtmux:split-pane",
         "libtmux:respawn-pane",
-        "libtmux:respawn-window"
+        "libtmux:respawn-window",
+        "libtmux:start-program",
+        "libtmux:run-program",
+        "libtmux:with-program"
       ],
       "commands": [
         {
@@ -34,6 +37,68 @@
         },
         {
           "command": "respawn-window"
+        }
+      ]
+    },
+    {
+      "id": "program-owned",
+      "name": "Owned programs",
+      "summary": "Run a program in a pane the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created.",
+      "since": "3.3a",
+      "handling": "refuse",
+      "error": "libtmux:unsupported-tmux",
+      "apis": [
+        "libtmux:start-program",
+        "libtmux:wait-program",
+        "libtmux:terminate-program",
+        "libtmux:close-program",
+        "libtmux:run-program",
+        "libtmux:with-program"
+      ],
+      "commands": [
+        {
+          "command": "new-session",
+          "flags": [
+            "-d",
+            "-F",
+            "-P",
+            "-s"
+          ]
+        },
+        {
+          "command": "set-option",
+          "flags": [
+            "-p"
+          ]
+        },
+        {
+          "command": "pipe-pane",
+          "flags": [
+            "-O"
+          ]
+        },
+        {
+          "command": "respawn-pane",
+          "flags": [
+            "-k"
+          ]
+        },
+        {
+          "command": "display-message",
+          "flags": [
+            "-p"
+          ]
+        },
+        {
+          "command": "capture-pane",
+          "flags": [
+            "-J",
+            "-p",
+            "-S"
+          ]
+        },
+        {
+          "command": "kill-session"
         }
       ]
     }
