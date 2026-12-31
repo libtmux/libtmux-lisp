@@ -181,6 +181,20 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :exited (libtmux:program-state program)))
           (is (eq result (libtmux:wait-program program))))))))
 
+(test owned-program-ignores-a-hook-that-fails-and-prints
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      ;; Each hook runs for one step of the run. Tmux does the step, prints the
+      ;; hook's text among the replies and exits 1.
+      (dolist (hook '("after-new-session" "after-set-option" "after-display-message"
+                      "after-capture-pane" "after-kill-pane" "after-set-hook"))
+        (fixture-command fixture "set-hook" "-g" hook "run-shell 'echo noise; exit 1'"))
+      (let ((owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
+        (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner))))
+        (libtmux:close-program owner)
+        (is (eq :closed (libtmux:program-state owner))))
+      (is (equal (format nil "$0 fixture~%") (fixture-sessions fixture))))))
+
 (test owned-program-that-cannot-be-executed-has-an-exit-status
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)

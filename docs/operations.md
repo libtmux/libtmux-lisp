@@ -560,7 +560,8 @@ Full program (ASDF loading, entry point):
 - `result-output` is the final screen with up to `:history-lines` lines above
   it, as tmux rendered them: standard output and standard error merged, and
   the screen's blank rows kept. `:output-limit` bounds the bytes read, and
-  tmux's `history-limit` bounds the lines that exist.
+  tmux's `history-limit` bounds the lines that exist. Nothing in the result
+  says whether tmux had dropped older lines.
 - Output over `:output-limit` signals `program-output-limit-exceeded` once the
   exit is known. Its `error-result` keeps the exit status or signal, with
   empty output. After `wait-program` the owner stays open for a read with
@@ -626,9 +627,15 @@ Full program (ASDF loading, entry point):
   `pane-died`, and runs hooks late while one waits for a foreground
   `run-shell`. Such a replacement is taken for the program when both have
   exited, and `wait-program` and `run-program` then return the replacement's
-  exit status or signal. It is also taken for the program when both still run
-  and the replacement has closed its terminal; `close-program` then removes
-  its pane.
+  exit status or signal. It is also taken for the program when the program
+  still runs and the pane has no terminal, because the replacement closed it
+  or `respawn-pane -E` emptied the pane; `close-program` then removes the pane.
+- A hook of the user's that fails or prints does not fail an owned program:
+  the step is done once tmux has run it, although tmux then exits 1. Text that
+  an `after-capture-pane` hook prints ends up in `result-output`.
+- A pane or window that a hook opens in the program's session, such as
+  `split-window` in `after-new-session`, is another actor's. It stays after
+  the close and keeps the session.
 - A Lisp process that ends before `close-program` leaves its session on the
   daemon, with the pane kept after the program exits. These sessions are named
   `libtmux-program-` and 32 hexadecimal digits. To sweep them, take the

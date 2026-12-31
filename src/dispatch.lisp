@@ -9,6 +9,11 @@ IDs. Persisted text is never accepted as executable format source.")
   "Private NIL/function checker called with client, witness and targets after preflight.
 Co-released consumers retain their original context across targetless operations.")
 
+(defvar *hook-failures-accepted* nil
+  "True while a command counts as done although a user's hook on it failed.
+Tmux drops the rest of a command list when one of its commands fails, so a list
+that printed its completion receipt and still exits nonzero did all its work.")
+
 (define-condition dispatch-precondition-failed (libtmux:stale-target) ()
   (:documentation "An additional live guard refused the payload before dispatch."))
 
@@ -132,7 +137,8 @@ Co-released consumers retain their original context across targetless operations
          (entered-p (byte-prefix-p entered bytes))
          (body (if entered-p (subseq bytes (length entered)) bytes))
          (server-rejected (byte-prefix-p (receipt-bytes nonce "server") body))
-         (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body)))
+         (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body))
+         (hook-failed nil))
     (when (and entered-p
                (byte-prefix-p (receipt-bytes nonce "precondition") body))
       (setf (slot-value outcome 'libtmux::status) :not-dispatched
@@ -152,7 +158,8 @@ Co-released consumers retain their original context across targetless operations
                (completed (and (>= end (length entered))
                                (not (mismatch complete bytes :start2 end)))))
           (setf (slot-value outcome 'libtmux::stdout)
-                (subseq bytes (length entered) (if completed end (length bytes))))
+                (subseq bytes (length entered) (if completed end (length bytes)))
+                hook-failed (and completed (eq :failed (libtmux:outcome-status outcome))))
           (when (and (member (libtmux:outcome-status outcome) '(:succeeded :failed)) (not completed))
             (setf (slot-value outcome 'libtmux::status) :unknown
                   (slot-value outcome 'libtmux::reason) :missing-completion-receipt)))
@@ -163,7 +170,7 @@ Co-released consumers retain their original context across targetless operations
                (plusp (length (slot-value outcome 'libtmux::stderr))))
       (setf (slot-value outcome 'libtmux::status) :unknown
             (slot-value outcome 'libtmux::reason) :diagnostic-output))
-    (check-outcome outcome)))
+    (if (and hook-failed *hook-failures-accepted*) outcome (check-outcome outcome))))
 
 (defun target-context-current-p (client target)
   (let ((snapshot (slot-value target 'libtmux::snapshot)))

@@ -3415,7 +3415,8 @@ its pane that marks a respawn. Tmux runs no hook for a respawn that is itself a
 hook's command, such as respawn-pane in pane-died, and runs hooks late while
 one waits for a foreground run-shell. A replacement made then is taken for the
 program in two cases: both have exited, so WAIT-PROGRAM returns the second
-one's exit; or both still run and the second has closed its terminal.
+one's exit; or the program still runs and the pane has no terminal, because the
+second closed it or respawn-pane -E emptied the pane.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
 
@@ -3431,7 +3432,9 @@ How an owned program ended and what its pane showed then.
 Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
-error merged by the terminal. Readers return owned values without I/O.
+error merged by the terminal. Text that a user's after-capture-pane hook prints
+is part of it. Nothing says whether tmux had dropped older lines. Readers return
+owned values without I/O.
 On tmux 3.8 or newer all of it can be a second process's when a hook respawned
 the pane after the program had exited; see PROGRAM-REPLACED.
 

@@ -309,16 +309,24 @@
     (libtmux.internal::capability-minimum-version :unknown)))
 
 (test program-status-rows-decode-status-and-signal
-  (flet ((decode (text)
-           (multiple-value-list (libtmux.internal::parse-program-status text))))
-    (is (equal '(nil nil nil t) (decode (format nil "0|||1~%"))))
-    (is (equal '(t 7 nil nil) (decode (format nil "1|7||0~%"))))
-    (is (equal '(t nil 15 t) (decode (format nil "1||15|1~%"))))
-    ;; Tmux prints a name where the platform lists signal names; the result
-    ;; is the number either way.
-    (is (equal '(t nil 15 t) (decode (format nil "1||TERM|1~%"))))
-    (is (equal '(t nil 9 t) (decode (format nil "1||kill|1~%"))))
-    (signals libtmux:decoding-error (decode (format nil "1||NOSUCH|1~%")))
-    ;; The terminal can close before tmux has the status.
-    (is (equal '(t nil nil t) (decode (format nil "1|||1~%"))))
-    (signals libtmux:decoding-error (decode "1|7"))))
+  (let ((program (make-instance 'libtmux:program :client nil :name "owner")))
+    (flet ((decode (text)
+             (multiple-value-list
+              (libtmux.internal::parse-program-status
+               (libtmux.internal::read-program-reply program (format nil text))))))
+      (is (equal '(nil nil nil t) (decode "owner|0|||1|~%")))
+      (is (equal '(t 7 nil nil) (decode "owner|1|7||0|~%")))
+      (is (equal '(t nil 15 t) (decode "owner|1||15|1|~%")))
+      ;; Tmux prints a name where the platform lists signal names; the result
+      ;; is the number either way.
+      (is (equal '(t nil 15 t) (decode "owner|1||TERM|1|~%")))
+      (is (equal '(t nil 9 t) (decode "owner|1||kill|1|~%")))
+      (signals libtmux:decoding-error (decode "owner|1||NOSUCH|1|~%"))
+      ;; The terminal can close before tmux has the status.
+      (is (equal '(t nil nil t) (decode "owner|1|||1|~%")))
+      ;; A user's hook can print around the row.
+      (is (equal '(t 7 nil t) (decode "0|||1|~%owner|1|7||1|~%noise~%")))
+      ;; Tmux can cut a row off and still succeed.
+      (signals libtmux:decoding-error (decode "owner|1|7||1~%"))
+      (signals libtmux:decoding-error (decode "owner|1|7||"))
+      (signals libtmux:decoding-error (decode "owner|1|7")))))
