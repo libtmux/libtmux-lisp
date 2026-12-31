@@ -26,7 +26,8 @@ have moved it. Tmux removes a window or session that held nothing else with it;
 every other pane, window and session stays. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease: use an
 owner from one thread at a time, since a call that lands during another
-thread's read of tmux signals CLIENT-BUSY.
+thread's read of tmux signals CLIENT-BUSY. TERMINATE-PROGRAM alone does not use
+the client and may run from any thread.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
 capture operations. The owner records the process its start created; a pane
@@ -517,24 +518,17 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
                   (or (slot-value program 'result)
                       (setf (slot-value program 'result) result))))))))))))
 
-(defun terminate-owned-program (program signal token timeout output-limit)
+(defun terminate-owned-program (program signal)
   (let ((number (case signal
                   (:term 15) (:kill 9)
                   (otherwise (invalid-argument "Signal must be :term or :kill")))))
-    (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
-      (when (eq :running (libtmux:program-state program))
-        (multiple-value-bind (dead status signal)
-            (program-status program token (+ (monotonic-seconds) timeout) output-limit)
-          (declare (ignore dead))
-          ;; A status or signal means tmux has reaped the process. Until then
-          ;; the program can be alive with its terminal closed, and tmux 3.8
-          ;; prints no process ID for it; the start's descriptor still names it.
-          (unless (or status signal)
-            (call-with-program-lock
-             program
-             (lambda ()
-               (let ((fd (slot-value program 'process)))
-                 (and fd (signal-process-group fd number)))))))))))
+    (call-with-program-lock
+     program
+     (lambda ()
+       (let ((fd (slot-value program 'process)))
+         ;; A pidfd polls readable once its process has exited.
+         (and fd (null (poll-owned (list (list :process fd :input)) 0))
+              (signal-process-group fd number)))))))
 
 (in-package #:libtmux)
 
@@ -580,11 +574,11 @@ See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
 (define-condition program-replaced (libtmux-error)
   ((program :initarg :program :reader error-program))
   (:documentation "An owned program's pane holds a process its start did not create.
-Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
-instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
-pane and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
-the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
-ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
+Another actor respawned the pane. WAIT-PROGRAM signals this instead of reporting
+that process, and CLOSE-PROGRAM leaves the pane and reports this as the
+ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
+that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
+owned program if it outlived its pane. ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
 pane that has exited, so there a replacement that has itself exited is not
 told apart.
 See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
@@ -696,19 +690,19 @@ See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
   (libtmux.internal::await-owned-program
    program cancel-token timeout history-lines output-limit))
 
-(defun terminate-program (program &key (signal :term) cancel-token timeout output-limit)
+(defun terminate-program (program &key (signal :term))
   "Send SIGNAL to PROGRAM's process group; return true when it was sent.
 SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
 already exited or its owner is closed. The signal goes through a process
-descriptor the start opened for the process it created, so it reaches a program
-that closed its terminal and never a process that reused the ID or replaced the
-program; a pane that holds another process signals PROGRAM-REPLACED. This does
-not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+descriptor the start opened for the process it created, and tmux is not asked.
+It therefore reaches a program that closed its terminal, or that outlived a
+respawn of its pane, and never a process that reused the ID or replaced the
+program. Any thread may call this, also while another waits for PROGRAM. This
+does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
 ignore :TERM, and a descendant that left the process group is not reached.
-See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL, PROGRAM-REPLACED."
+See also: WAIT-PROGRAM, CLOSE-PROGRAM, RESULT-SIGNAL."
   (check-type program program)
-  (libtmux.internal::terminate-owned-program
-   program signal cancel-token timeout output-limit))
+  (libtmux.internal::terminate-owned-program program signal))
 
 (defun close-program (program &key timeout)
   "Remove the pane PROGRAM's start created; return no values.

@@ -584,16 +584,17 @@ Full program (ASDF loading, entry point):
   client's other captures valid.
 - `terminate-program` sends `:term` or `:kill` to the program's process group
   and returns at once; `wait-program` then reports the signal. The signal goes
-  through a process descriptor opened at the start, so it also reaches a
-  program that closed its terminal, for which
-  [tmux 3.8 prints no process ID](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585).
+  through a process descriptor opened at the start and tmux is not asked, so
+  it also reaches a program that closed its terminal or outlived a respawn of
+  its pane, and never the process that replaced it.
 - `program-pane` supplies the pane for `send-text`, `send-keys` and
   `capture-pane` while the program runs.
 - Use an owner, like its client, from one thread at a time. Each read of tmux
   holds the client's one-operation lease, and a call from a second thread
   that lands during it signals `client-busy`; `close-program` reports that as
-  the cause of `program-cleanup-failed`. Either call can be repeated. To end a
-  wait from another thread, cancel its `:cancel-token`.
+  the cause of `program-cleanup-failed`. Either call can be repeated.
+  `terminate-program` does not use the client and may run from any thread. To
+  end a wait from another thread, cancel its `:cancel-token`.
 - Closing a program that is still running hangs up its terminal. A program
   that ignores the hangup can outlive its pane; terminate it first when that
   matters.
@@ -605,9 +606,8 @@ Full program (ASDF loading, entry point):
   wait. It arrives as the cause of `program-start-failed` only when that
   removal failed.
 - The owner records the process its start created. When another actor has
-  respawned the pane, `wait-program` and `terminate-program` signal
-  `program-replaced` instead of reporting or signalling that process.
-  `close-program` then leaves the pane and signals
+  respawned the pane, `wait-program` signals `program-replaced` instead of
+  reporting that process. `close-program` then leaves the pane and signals
   `program-cleanup-failed` with `program-replaced` as its cause; remove the
   pane with `kill-pane` to end that process, and close again.
 - tmux 3.8 and newer print no process ID for a pane that has exited, so there

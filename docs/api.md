@@ -2521,18 +2521,19 @@ See also: [detach-client](#detach-client-function), [fetch-clients](#fetch-clien
 
 ### terminate-program
 
-`(terminate-program program &key (signal :term) cancel-token timeout output-limit)`
+`(terminate-program program &key (signal :term))`
 
 Send SIGNAL to PROGRAM's process group; return true when it was sent.
 SIGNAL is :TERM or :KILL. Returns NIL without signalling when the program has
 already exited or its owner is closed. The signal goes through a process
-descriptor the start opened for the process it created, so it reaches a program
-that closed its terminal and never a process that reused the ID or replaced the
-program; a pane that holds another process signals PROGRAM-REPLACED. This does
-not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
+descriptor the start opened for the process it created, and tmux is not asked.
+It therefore reaches a program that closed its terminal, or that outlived a
+respawn of its pane, and never a process that reused the ID or replaced the
+program. Any thread may call this, also while another waits for PROGRAM. This
+does not wait: call WAIT-PROGRAM for the resulting RESULT-SIGNAL. A program can
 ignore :TERM, and a descendant that left the process group is not reached.
 
-See also: [close-program](#close-program-function), [program-replaced](#program-replaced-type), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+See also: [close-program](#close-program-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
 [Source](../src/program.lisp)
 
@@ -3317,7 +3318,8 @@ have moved it. Tmux removes a window or session that held nothing else with it;
 every other pane, window and session stays. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease: use an
 owner from one thread at a time, since a call that lands during another
-thread's read of tmux signals CLIENT-BUSY.
+thread's read of tmux signals CLIENT-BUSY. TERMINATE-PROGRAM alone does not use
+the client and may run from any thread.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
 capture operations. The owner records the process its start created; a pane
@@ -3365,11 +3367,11 @@ Direct supertypes: [output-limit-exceeded](#output-limit-exceeded-type).
 ### program-replaced
 
 An owned program's pane holds a process its start did not create.
-Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
-instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
-pane and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
-the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
-ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
+Another actor respawned the pane. WAIT-PROGRAM signals this instead of reporting
+that process, and CLOSE-PROGRAM leaves the pane and reports this as the
+ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
+that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
+owned program if it outlived its pane. ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
 pane that has exited, so there a replacement that has itself exited is not
 told apart.
 

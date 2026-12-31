@@ -66,12 +66,13 @@
 
 (defclass delayed-transport (libtmux.internal::subprocess-transport)
   ((delay :initarg :delay))
-  (:documentation "Runs real tmux after a pause, so a short deadline falls inside a read."))
+  (:documentation "Runs real tmux after a pause of DELAY seconds, or after calling DELAY."))
 
 (defmethod libtmux.internal::execute-command :before
     ((transport delayed-transport) argv &key &allow-other-keys)
   (declare (ignore argv))
-  (sleep (slot-value transport 'delay)))
+  (let ((delay (slot-value transport 'delay)))
+    (if (functionp delay) (funcall delay) (sleep delay))))
 
 (defclass after-creation-transport (libtmux.internal::subprocess-transport)
   ((action :initarg :action))
@@ -352,7 +353,6 @@ so a program whose output a test asserts holds on until the test has seen it."
             (let ((other (process)))
               (is (string/= started other))
               (signals libtmux:program-replaced (libtmux:wait-program owner :timeout 2))
-              (signals libtmux:program-replaced (libtmux:terminate-program owner))
               (handler-case (progn (libtmux:close-program owner)
                                    (fail "The close removed another actor's process"))
                 (libtmux:program-cleanup-failed (condition)
@@ -366,6 +366,47 @@ so a program whose output a test asserts holds on until the test has seen it."
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test owned-program-terminates-after-its-pane-was-respawned
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      ;; The program ignores the hangup that a respawn of its pane sends.
+      (let* ((owner (libtmux:start-program
+                     client '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000")))
+             (process (slot-value owner 'libtmux.internal::process))
+             (pane (libtmux:id (libtmux:program-pane owner))))
+        (release-until-ready client owner)
+        (fixture-ok fixture "respawn-pane" "-k" "-t" pane "/bin/sleep" "2000")
+        (let ((other (fixture-processes fixture)))
+          (is (eq t (libtmux:terminate-program owner)))
+          (is (equal '(:process) (libtmux.internal::poll-owned
+                                  (list (list :process process :input)) 10)))
+          (is (null (libtmux:terminate-program owner)))
+          (is (equal other (fixture-processes fixture))))
+        (fixture-ok fixture "kill-pane" "-t" pane)
+        (libtmux:close-program owner)))))
+
+(test owned-program-terminates-from-another-thread-during-a-wait
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (libtmux:with-program (owner client '("/bin/sleep" "1000"))
+        (let ((transport (slot-value client 'libtmux::transport)) (sent nil))
+          ;; The signal goes out while the wait holds the client's lease.
+          (setf (slot-value client 'libtmux::transport)
+                (make-instance
+                 'delayed-transport
+                 :delay (lambda ()
+                          (unless sent
+                            (setf sent (sb-thread:join-thread
+                                        (sb-thread:make-thread
+                                         (lambda ()
+                                           (handler-case (libtmux:terminate-program owner)
+                                             (error (condition) condition))))))))))
+          (unwind-protect
+               (is (eql 15 (libtmux:result-signal
+                            (libtmux:wait-program owner :timeout 10))))
+            (setf (slot-value client 'libtmux::transport) transport))
+          (is (eq t sent)))))))
 
 (test owned-program-terminates-after-its-terminal-closed
   (with-tmux-fixture (fixture)
