@@ -5,7 +5,10 @@
 The owner's name follows as one more argument, which the shell ignores.")
 
 (defparameter *program-status-format*
-  "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}")
+  "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}")
+
+(defparameter *program-respawn-mark* "@libtmux-program-respawned"
+  "The pane option that a respawn of an owned pane sets, from tmux 3.8.")
 
 (defclass libtmux:program ()
   ((lock :initform (make-lock "owned program"))
@@ -14,6 +17,7 @@ The owner's name follows as one more argument, which the shell ignores.")
    (pane :initform nil)
    (daemon :initform nil)
    (daemon-pid :initform nil)
+   (marked :initform nil)
    (pid :initform nil)
    (process :initform nil)
    (state :initform :running)
@@ -31,10 +35,11 @@ the client and may run from any thread.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
 capture operations. The owner records the process its start created; a pane
-that holds another one signals PROGRAM-REPLACED. An owner whose cleanup failed
-stays open for another CLOSE-PROGRAM.
+that holds another one signals PROGRAM-REPLACED, which names the one respawn
+that tmux 3.8 can hide. An owner whose cleanup failed stays open for another
+CLOSE-PROGRAM.
 See also: LIBTMUX:START-PROGRAM, LIBTMUX:RUN-PROGRAM, LIBTMUX:WITH-PROGRAM,
-LIBTMUX:WAIT-PROGRAM, LIBTMUX:CLOSE-PROGRAM."))
+LIBTMUX:WAIT-PROGRAM, LIBTMUX:CLOSE-PROGRAM, LIBTMUX:PROGRAM-REPLACED."))
 
 (defclass libtmux:program-result ()
   ((exit-status :initarg :exit-status)
@@ -45,8 +50,10 @@ Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Readers return owned values without I/O.
+On tmux 3.8 or newer all of it can be a second process's when a hook respawned
+the pane after the program had exited; see PROGRAM-REPLACED.
 See also: LIBTMUX:WAIT-PROGRAM, LIBTMUX:RESULT-EXIT-STATUS,
-LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT."))
+LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT, LIBTMUX:PROGRAM-REPLACED."))
 
 (defmethod print-object ((program libtmux:program) stream)
   (print-unreadable-object (program stream :type t :identity t)
@@ -56,7 +63,7 @@ LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT."))
   (call-with-lock (slot-value program 'lock) function))
 
 (defun parse-program-status (text)
-  "Decode *PROGRAM-STATUS-FORMAT*; return dead flag, exit status, signal and PID.
+  "Decode *PROGRAM-STATUS-FORMAT* and an owned flag; return the four values.
 The signal is its number. Tmux prints a name instead where the platform lists
 signal names, and that name is looked up here."
   (let ((fields (uiop:split-string (string-right-trim '(#\Newline) text) :separator "|")))
@@ -64,14 +71,14 @@ signal names, and that name is looked up here."
       (error 'libtmux:decoding-error :message "Tmux did not print the program's pane status"))
     (flet ((digits (field)
              (and (plusp (length field)) (every #'digit-char-p field) (parse-integer field))))
-      (destructuring-bind (dead status signal pid) fields
+      (destructuring-bind (dead status signal owned) fields
         (values (string= dead "1") (digits status)
                 (and (plusp (length signal))
                      (or (digits signal) (signal-number signal)
                          (error 'libtmux:decoding-error
                                 :message (format nil "Tmux reported the unknown signal ~A"
                                                  signal))))
-                (digits pid))))))
+                (string= owned "1"))))))
 
 (defun program-limits (program timeout output-limit)
   (let* ((client (slot-value program 'client))
@@ -126,55 +133,90 @@ A wait's deadline and token act between reads. A read cut short can cost the
 client its daemon witness, and with it every capture the client has handed out."
   (+ (monotonic-seconds) (slot-value (slot-value program 'client) 'libtmux::timeout)))
 
-(defun program-replaced (program)
-  (error 'libtmux:program-replaced
-         :program program :client (slot-value program 'client)
-         :message "The program's pane now holds a process its start did not create"))
+(defun program-reaped-p (program)
+  "True once tmux has collected the exit of the process the start created."
+  (call-with-program-lock
+   program
+   (lambda ()
+     (let ((fd (slot-value program 'process)))
+       (not (and fd (process-descriptor-current-p fd)))))))
+
+(defun program-owned-expression (program reaped)
+  "Return the tmux format that is true while PROGRAM's pane is still its own.
+Through tmux 3.7 a pane prints the ID of the process it last started. From 3.8
+it prints none once its terminal is closed, whoever ran there; a respawn then
+shows by the mark it left. Tmux records an exit on the pane as it collects the
+process, so the pane has one exactly when REAPED says the process has gone."
+  (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked)))
+    (format-conjunction
+     (append
+      ;; A bare constant is not true in a tmux conditional.
+      '("1")
+      (when marked (list (format nil "#{==:#{~A},}" *program-respawn-mark*)))
+      (when pid
+        (list (if marked
+                  (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
+                  (format-equal "pane_pid" pid))
+              (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
+                      reaped)))))))
+
+(defun call-with-owned-pane (program function)
+  "Call FUNCTION with a format that tells whether the pane is PROGRAM's own.
+It returns NIL when the format was false. That is another actor's pane, unless
+tmux collected the program's process after the format was made: then ask again."
+  (let ((reaped (program-reaped-p program)))
+    (or (funcall function (program-owned-expression program reaped))
+        (and (not reaped) (program-reaped-p program)
+             (funcall function (program-owned-expression program t)))
+        (error 'libtmux:program-replaced
+               :program program :client (slot-value program 'client)
+               :message "The program's pane now holds a process its start did not create"))))
 
 (defun program-status (program token deadline output-limit)
-  "Read the pane's status row; return dead flag, exit status, signal and PID.
-A process ID other than the one the start recorded is another actor's process."
-  (multiple-value-bind (dead status signal pid)
-      (handler-case
-          (call-with-current-program
-           program token deadline output-limit
-           (lambda (options)
-             (let ((pane (slot-value program 'pane)))
-               (parse-program-status
-                (apply #'printed-command (slot-value program 'client)
-                       (list "display-message" "-p" "-t" (physical-target pane :pane)
-                             *program-status-format*)
-                       :targets (list pane) options)))))
-        ;; A daemon that exited took the pane along, however the read failed.
-        (libtmux:command-failed (condition)
-          (if (and (not (typep condition '(or libtmux:command-cancelled
-                                           libtmux:deadline-exceeded
-                                           libtmux:output-limit-exceeded)))
-                   (program-daemon-gone-p program 1/2))
-              (error 'libtmux:stale-target
-                     :client (slot-value program 'client) :cause condition
-                     :outcome (libtmux:error-outcome condition)
-                     :message "The program's daemon has exited")
-              (error condition))))
-    (let ((started (slot-value program 'pid)))
-      (when (and pid started (/= pid started)) (program-replaced program)))
-    (values dead status signal pid)))
+  "Read the pane's status row; return dead flag, exit status and signal."
+  (handler-case
+      (call-with-current-program
+       program token deadline output-limit
+       (lambda (options)
+         (let ((pane (slot-value program 'pane)))
+           (values-list
+            (call-with-owned-pane
+             program
+             (lambda (owned)
+               (let ((row (multiple-value-list
+                           (parse-program-status
+                            (apply #'printed-command (slot-value program 'client)
+                                   (list "display-message" "-p" "-t"
+                                         (physical-target pane :pane)
+                                         (format nil "~A|#{?~A,1,0}"
+                                                 *program-status-format* owned))
+                                   :targets (list pane) options)))))
+                 (and (fourth row) row))))))))
+    ;; A daemon that exited took the pane along, however the read failed.
+    (libtmux:command-failed (condition)
+      (if (and (not (typep condition '(or libtmux:command-cancelled
+                                       libtmux:deadline-exceeded
+                                       libtmux:output-limit-exceeded)))
+               (program-daemon-gone-p program 1/2))
+          (error 'libtmux:stale-target
+                 :client (slot-value program 'client) :cause condition
+                 :outcome (libtmux:error-outcome condition)
+                 :message "The program's daemon has exited")
+          (error condition)))))
 
 (defun call-with-program-process (program function)
   "Call FUNCTION; tmux refuses its one dispatch if the pane holds another process.
-The check runs in tmux with the command, so no respawn fits between them. Tmux
-3.8 prints no process ID once a pane's terminal is closed, and such a pane
-passes."
-  (let ((pid (slot-value program 'pid)) (pane (slot-value program 'pane)))
-    (handler-case
-        (let ((*dispatch-preconditions*
-                (append (coerce *dispatch-preconditions* 'list)
-                        (and pid pane
-                             (list (list (physical-target pane :pane)
-                                         (format nil "#{||:#{==:#{pane_pid},~D},#{==:#{pane_pid},}}"
-                                                 pid)))))))
-          (funcall function))
-      (dispatch-precondition-failed () (program-replaced program)))))
+The check runs in tmux with the command, so no respawn fits between them."
+  (call-with-owned-pane
+   program
+   (lambda (owned)
+     (handler-case
+         (let ((*dispatch-preconditions*
+                 (append (coerce *dispatch-preconditions* 'list)
+                         (list (list (physical-target (slot-value program 'pane) :pane)
+                                     owned)))))
+           (funcall function))
+       (dispatch-precondition-failed () nil)))))
 
 (defun record-program-cleanup-failure (program condition)
   (call-with-program-lock
@@ -303,19 +345,25 @@ is reported through the cleanup condition, which carries both."
       (unless settled
         (handler-case (libtmux:close-program program) (error () nil))))))
 
-(defun spawn-commands (target argv cwd environment)
-  "Return the command that starts ARGV in pane ID TARGET and the read of its PID."
+(defun spawn-commands (target argv cwd environment marked)
+  "Return the command that starts ARGV in pane ID TARGET and those that follow it.
+They run in one command list. When MARKED, a hook set after the program's own
+respawn marks the pane at the next one; the last command prints the new PID."
   (values (append (list "respawn-pane" "-t" target "-k")
                   (creation-options cwd environment argv nil t nil))
-          (list "display-message" "-p" "-t" target "#{pane_pid}")))
+          (append (when marked
+                    (list (list "set-hook" "-p" "-t" target "pane-created"
+                                (tmux-command-text (list "set-option" "-p" "-t" target
+                                                         *program-respawn-mark* "1")))))
+                  (list (list "display-message" "-p" "-t" target "#{pane_pid}")))))
 
-(defun check-spawn-envelope (witness argv cwd environment)
+(defun check-spawn-envelope (witness argv cwd environment marked)
   "Signal INVALID-ARGUMENT unless the command that starts ARGV fits tmux's limit.
 Runs before the session exists, so the widest pane ID stands in for the pane's
 own: a command that fits here fits the pane it gets."
   (let* ((target "%4294967295")
          (pane (make-instance 'libtmux:pane :model :pane :identity target)))
-    (multiple-value-bind (spawn then) (spawn-commands target argv cwd environment)
+    (multiple-value-bind (spawn then) (spawn-commands target argv cwd environment marked)
       (check-command-envelope spawn)
       (check-command-envelope
        (guarded-command witness (list pane) spawn (format nil "libtmux-~32,'0X" 0) nil then)))))
@@ -327,7 +375,8 @@ that process's even when it exits at once or another actor respawns the pane."
   (let* ((pane (slot-value program 'pane))
          (text (outcome-text
                 (multiple-value-bind (spawn then)
-                    (spawn-commands (physical-target pane :pane) argv cwd environment)
+                    (spawn-commands (physical-target pane :pane) argv cwd environment
+                                    (slot-value program 'marked))
                   (apply #'perform-command (slot-value program 'client) (list pane) spawn
                          :then then options))))
          (digits (string-right-trim '(#\Newline) text)))
@@ -386,7 +435,14 @@ that process's even when it exits at once or another actor respawns the pane."
                                     (check-command-capability
                                      client :program-owned
                                      (capability-minimum-version :program-owned))
-                                    (check-spawn-envelope witness argv cwd environment)
+                                    ;; Tmux 3.8 is the first with a hook that
+                                    ;; runs for a respawn, and the first whose
+                                    ;; pane can print no process ID.
+                                    (setf (slot-value program 'marked)
+                                          (version-at-least-p
+                                           (server-witness-version witness) "3.8"))
+                                    (check-spawn-envelope witness argv cwd environment
+                                                          (slot-value program 'marked))
                                     (setf daemon (server-witness-pid witness)
                                           (slot-value program 'daemon-pid) daemon
                                           (slot-value program 'daemon)
@@ -578,9 +634,15 @@ Another actor respawned the pane. WAIT-PROGRAM signals this instead of reporting
 that process, and CLOSE-PROGRAM leaves the pane and reports this as the
 ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
 that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
-owned program if it outlived its pane. ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
-pane that has exited, so there a replacement that has itself exited is not
-told apart.
+owned program if it outlived its pane. ERROR-PROGRAM keeps the owner.
+
+Tmux 3.7 names the process a pane last started, which shows every respawn. From
+3.8 a pane whose terminal is closed names none, so START-PROGRAM sets a hook on
+its pane that marks a respawn. Tmux runs no hook for a respawn that is itself a
+hook's command, such as respawn-pane in pane-died, and runs hooks late while
+one waits for a foreground run-shell. A replacement made then is taken for the
+program in two cases: both have exited, so WAIT-PROGRAM returns the second
+one's exit; or both still run and the second has closed its terminal.
 See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)
@@ -609,14 +671,18 @@ See also: CLOSE-PROGRAM, PROGRAM-CLEANUP-FAILED, WITH-PROGRAM."
 
 (defun result-exit-status (result)
   "Return the program's exit status, or NIL when a signal ended it. No I/O.
-See also: RESULT-SIGNAL, WAIT-PROGRAM."
+On tmux 3.8 or newer it can be a second process's when a hook respawned the
+pane after the program had exited; see PROGRAM-REPLACED.
+See also: RESULT-SIGNAL, WAIT-PROGRAM, PROGRAM-REPLACED."
   (slot-value result 'libtmux.internal::exit-status))
 
 (defun result-signal (result)
   "Return the number of the signal that ended the program, or NIL. No I/O.
 NIL means the program exited. The value is always an integer: 15 after
-TERMINATE-PROGRAM's :TERM and 9 after its :KILL.
-See also: RESULT-EXIT-STATUS, TERMINATE-PROGRAM."
+TERMINATE-PROGRAM's :TERM and 9 after its :KILL. On tmux 3.8 or newer it can
+be a second process's when a hook respawned the pane after the program had
+exited; see PROGRAM-REPLACED.
+See also: RESULT-EXIT-STATUS, TERMINATE-PROGRAM, PROGRAM-REPLACED."
   (slot-value result 'libtmux.internal::signal))
 
 (defun result-output-bytes (result)
@@ -642,11 +708,14 @@ the program. WIDTH and HEIGHT are the pane's cell dimensions through 65535;
 omit them for tmux's default size.
 
 The session gets a unique name and holds a placeholder until the pane is set to
-outlive its process; then the program replaces the placeholder. Nothing else on
-the daemon is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT
-bounds each step's I/O. Arguments are checked before any effect, and so is the
-size of the tmux command that carries ARGV, CWD and ENVIRONMENT: one over
-16,000 bytes with its quoting signals INVALID-ARGUMENT and creates nothing.
+outlive its process; then the program replaces the placeholder. From tmux 3.8
+the pane also gets a pane-created hook of its own, which takes the place of a
+global one when that pane is respawned. Nothing else on the daemon is changed.
+
+TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
+I/O. Arguments are checked before any effect, and so is the size of the tmux
+command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
+quoting signals INVALID-ARGUMENT and creates nothing.
 Tmux reports a program it cannot execute as exit status 1, not as an error
 here.
 
@@ -670,10 +739,14 @@ intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
-the exit status or signal. A program
-that exits at once is still reported, because the pane outlives it. The end of
-the output can be missing when the program exits right after writing; the exit
-status and signal are exact.
+the exit status or signal. A program that exits at once is still reported,
+because the pane outlives it. The end of the output can be missing when the
+program exits right after writing; the exit status and signal are exact.
+
+A pane another actor respawned signals PROGRAM-REPLACED, also when both
+processes have exited. One respawn escapes that on tmux 3.8 or newer: when a
+hook respawned the pane after the program had exited, the exit and output
+returned can be the second process's. PROGRAM-REPLACED says when.
 
 TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was given,
 bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
@@ -684,7 +757,8 @@ the wait never costs the client the captures it has handed out. Each read
 takes a fresh snapshot of the server, six tmux launches with its command. A
 pane that disappeared or a daemon that exited signals STALE-TARGET. The first
 completed wait fixes the result; later calls return it without I/O.
-See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
+See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM,
+PROGRAM-REPLACED."
   (check-type program program)
   (check-type cancel-token (or null cancellation-token))
   (libtmux.internal::await-owned-program
@@ -717,10 +791,13 @@ TERMINATE-PROGRAM first when that matters.
 
 PROGRAM is closed only once its pane is gone: removed here, missing from a
 fresh capture of its daemon, or taken along by a daemon that exited. Idempotent
-after that. TIMEOUT, by default the client's, is one deadline for the removal.
+after that. A pane that another actor respawned stays, and the failure's
+ERROR-CAUSE is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8
+can hide. TIMEOUT, by default the client's, is one deadline for the removal.
 Failure signals PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the
 client must still be open and reach the same daemon.
-See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM."
+See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM,
+PROGRAM-REPLACED."
   (check-type program program)
   (libtmux.internal::close-owned-program program timeout))
 
@@ -738,7 +815,10 @@ signalled. Output over OUTPUT-LIMIT is such a failure; its
 PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
 that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
 original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
-See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."
+On tmux 3.8 or newer the exit and output can be a second process's when a hook
+respawned the pane after the program had exited; see PROGRAM-REPLACED.
+See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT,
+PROGRAM-REPLACED."
   (check-type client client)
   (let* ((timeout (or timeout (slot-value client 'timeout)))
          (deadline (+ (libtmux.internal::monotonic-seconds) timeout)))

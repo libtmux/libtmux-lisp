@@ -311,14 +311,14 @@
 (test program-status-rows-decode-status-and-signal
   (flet ((decode (text)
            (multiple-value-list (libtmux.internal::parse-program-status text))))
-    (is (equal '(nil nil nil 4242) (decode (format nil "0|||4242~%"))))
-    (is (equal '(t 7 nil nil) (decode (format nil "1|7||~%"))))
-    (is (equal '(t nil 15 4242) (decode (format nil "1||15|4242~%"))))
+    (is (equal '(nil nil nil t) (decode (format nil "0|||1~%"))))
+    (is (equal '(t 7 nil nil) (decode (format nil "1|7||0~%"))))
+    (is (equal '(t nil 15 t) (decode (format nil "1||15|1~%"))))
     ;; Tmux prints a name where the platform lists signal names; the result
     ;; is the number either way.
-    (is (equal '(t nil 15 nil) (decode (format nil "1||TERM|~%"))))
-    (is (equal '(t nil 9 nil) (decode (format nil "1||kill|~%"))))
-    (signals libtmux:decoding-error (decode (format nil "1||NOSUCH|~%")))
+    (is (equal '(t nil 15 t) (decode (format nil "1||TERM|1~%"))))
+    (is (equal '(t nil 9 t) (decode (format nil "1||kill|1~%"))))
+    (signals libtmux:decoding-error (decode (format nil "1||NOSUCH|1~%")))
     ;; The terminal can close before tmux has the status.
-    (is (equal '(t nil nil nil) (decode (format nil "1|||~%"))))
+    (is (equal '(t nil nil t) (decode (format nil "1|||1~%"))))
     (signals libtmux:decoding-error (decode "1|7"))))

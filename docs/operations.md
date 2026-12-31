@@ -610,8 +610,18 @@ Full program (ASDF loading, entry point):
   reporting that process. `close-program` then leaves the pane and signals
   `program-cleanup-failed` with `program-replaced` as its cause; remove the
   pane with `kill-pane` to end that process, and close again.
-- tmux 3.8 and newer print no process ID for a pane that has exited, so there
-  a replacement that has itself exited is not told apart from the program.
+- On tmux 3.7 the pane's process ID shows every respawn. tmux 3.8 and newer
+  [print none once the pane's terminal is closed](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585),
+  so there the start also sets a `pane-created` hook on its pane, which marks a
+  respawn. For that pane it takes the place of a global `pane-created` hook.
+- One respawn escapes that mark on tmux 3.8 and newer. tmux runs no hook for a
+  respawn that is itself a hook's command, such as `respawn-pane` in
+  `pane-died`, and runs hooks late while one waits for a foreground
+  `run-shell`. Such a replacement is taken for the program when both have
+  exited, and `wait-program` and `run-program` then return the replacement's
+  exit status or signal. It is also taken for the program when both still run
+  and the replacement has closed its terminal; `close-program` then removes
+  its pane.
 - A Lisp process that ends before `close-program` leaves its session on the
   daemon, with the pane kept after the program exits. These sessions are named
   `libtmux-program-` and 32 hexadecimal digits. To sweep them, take the
@@ -620,7 +630,8 @@ Full program (ASDF loading, entry point):
   opened there. The prefix does not say which process started a session, so
   sweep only a daemon whose owned programs are all yours to end.
 - The end of a program's output can be missing when the program exits right
-  after writing, on tmux 3.8 too. The exit status and signal are exact. A
+  after writing, on tmux 3.8 too. The exit status and signal are exact, apart
+  from the respawn by a hook described above. A
   program whose last lines matter should stay alive until they are read, or
   write them to a file.
 

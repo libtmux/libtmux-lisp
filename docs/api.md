@@ -418,11 +418,13 @@ TERMINATE-PROGRAM first when that matters.
 
 PROGRAM is closed only once its pane is gone: removed here, missing from a
 fresh capture of its daemon, or taken along by a daemon that exited. Idempotent
-after that. TIMEOUT, by default the client's, is one deadline for the removal.
+after that. A pane that another actor respawned stays, and the failure's
+ERROR-CAUSE is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8
+can hide. TIMEOUT, by default the client's, is one deadline for the removal.
 Failure signals PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the
 client must still be open and reach the same daemon.
 
-See also: [program-cleanup-failures](#program-cleanup-failures-function), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
+See also: [program-cleanup-failures](#program-cleanup-failures-function), [program-replaced](#program-replaced-type), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
 
 [Source](../src/program.lisp)
 
@@ -1825,8 +1827,10 @@ Signals STALE-TARGET or an operational condition; never retries the restart.
 `(result-exit-status result)`
 
 Return the program's exit status, or NIL when a signal ended it. No I/O.
+On tmux 3.8 or newer it can be a second process's when a hook respawned the
+pane after the program had exited; see PROGRAM-REPLACED.
 
-See also: [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+See also: [program-replaced](#program-replaced-type), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
 [Source](../src/program.lisp)
 
@@ -1864,9 +1868,11 @@ See also: [result-output](#result-output-function), [wait-program](#wait-program
 
 Return the number of the signal that ended the program, or NIL. No I/O.
 NIL means the program exited. The value is always an integer: 15 after
-TERMINATE-PROGRAM's :TERM and 9 after its :KILL.
+TERMINATE-PROGRAM's :TERM and 9 after its :KILL. On tmux 3.8 or newer it can
+be a second process's when a hook respawned the pane after the program had
+exited; see PROGRAM-REPLACED.
 
-See also: [result-exit-status](#result-exit-status-function), [terminate-program](#terminate-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [terminate-program](#terminate-program-function).
 
 [Source](../src/program.lisp)
 
@@ -1915,8 +1921,10 @@ signalled. Output over OUTPUT-LIMIT is such a failure; its
 PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
 that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
 original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+On tmux 3.8 or newer the exit and output can be a second process's when a hook
+respawned the pane after the program had exited; see PROGRAM-REPLACED.
 
-See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
 
 [Source](../src/program.lisp)
 
@@ -2410,11 +2418,14 @@ the program. WIDTH and HEIGHT are the pane's cell dimensions through 65535;
 omit them for tmux's default size.
 
 The session gets a unique name and holds a placeholder until the pane is set to
-outlive its process; then the program replaces the placeholder. Nothing else on
-the daemon is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT
-bounds each step's I/O. Arguments are checked before any effect, and so is the
-size of the tmux command that carries ARGV, CWD and ENVIRONMENT: one over
-16,000 bytes with its quoting signals INVALID-ARGUMENT and creates nothing.
+outlive its process; then the program replaces the placeholder. From tmux 3.8
+the pane also gets a pane-created hook of its own, which takes the place of a
+global one when that pane is respawned. Nothing else on the daemon is changed.
+
+TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
+I/O. Arguments are checked before any effect, and so is the size of the tmux
+command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
+quoting signals INVALID-ARGUMENT and creates nothing.
 Tmux reports a program it cannot execute as exit status 1, not as an error
 here.
 
@@ -2679,10 +2690,14 @@ intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
-the exit status or signal. A program
-that exits at once is still reported, because the pane outlives it. The end of
-the output can be missing when the program exits right after writing; the exit
-status and signal are exact.
+the exit status or signal. A program that exits at once is still reported,
+because the pane outlives it. The end of the output can be missing when the
+program exits right after writing; the exit status and signal are exact.
+
+A pane another actor respawned signals PROGRAM-REPLACED, also when both
+processes have exited. One respawn escapes that on tmux 3.8 or newer: when a
+hook respawned the pane after the program had exited, the exit and output
+returned can be the second process's. PROGRAM-REPLACED says when.
 
 TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was given,
 bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
@@ -2694,7 +2709,7 @@ takes a fresh snapshot of the server, six tmux launches with its command. A
 pane that disappeared or a daemon that exited signals STALE-TARGET. The first
 completed wait fixes the result; later calls return it without I/O.
 
-See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
 
 [Source](../src/program.lisp)
 
@@ -3323,10 +3338,11 @@ the client and may run from any thread.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
 capture operations. The owner records the process its start created; a pane
-that holds another one signals PROGRAM-REPLACED. An owner whose cleanup failed
-stays open for another CLOSE-PROGRAM.
+that holds another one signals PROGRAM-REPLACED, which names the one respawn
+that tmux 3.8 can hide. An owner whose cleanup failed stays open for another
+CLOSE-PROGRAM.
 
-See also: [close-program](#close-program-function), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
+See also: [close-program](#close-program-function), [program-replaced](#program-replaced-type), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
 
 [Source](../src/program.lisp)
 
@@ -3371,9 +3387,15 @@ Another actor respawned the pane. WAIT-PROGRAM signals this instead of reporting
 that process, and CLOSE-PROGRAM leaves the pane and reports this as the
 ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
 that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
-owned program if it outlived its pane. ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
-pane that has exited, so there a replacement that has itself exited is not
-told apart.
+owned program if it outlived its pane. ERROR-PROGRAM keeps the owner.
+
+Tmux 3.7 names the process a pane last started, which shows every respawn. From
+3.8 a pane whose terminal is closed names none, so START-PROGRAM sets a hook on
+its pane that marks a respawn. Tmux runs no hook for a respawn that is itself a
+hook's command, such as respawn-pane in pane-died, and runs hooks late while
+one waits for a foreground run-shell. A replacement made then is taken for the
+program in two cases: both have exited, so WAIT-PROGRAM returns the second
+one's exit; or both still run and the second has closed its terminal.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
 
@@ -3390,8 +3412,10 @@ Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Readers return owned values without I/O.
+On tmux 3.8 or newer all of it can be a second process's when a hook respawned
+the pane after the program had exited; see PROGRAM-REPLACED.
 
-See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
 [Source](../src/program.lisp)
 

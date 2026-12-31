@@ -19,6 +19,7 @@
      :commands ((:name "new-session" :flags ("-d" "-F" "-P" "-s"))
                 (:name "set-option" :flags ("-p"))
                 (:name "respawn-pane" :flags ("-k"))
+                (:name "set-hook" :flags ("-p"))
                 (:name "display-message" :flags ("-p"))
                 (:name "capture-pane" :flags ("-J" "-p" "-S"))
                 (:name "kill-pane"))))

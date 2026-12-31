@@ -70,10 +70,10 @@ Co-released consumers retain their original context across targetless operations
          (format-equal "version" (server-witness-version witness)))))
 
 (defun guarded-command (witness targets arguments nonce &optional preconditions then)
-  ;; THEN shares ARGUMENTS' command list: it runs only after ARGUMENTS
-  ;; succeeded, and before tmux handles any other event.
+  ;; The commands in THEN share ARGUMENTS' command list: each runs only after
+  ;; the ones before it succeeded, and before tmux handles any other event.
   (let ((body (tmux-command-list
-               (append (list arguments) (and then (list then))
+               (append (list arguments) then
                        (list (receipt-command (concatenate 'string nonce ":complete"))))))
         (reject-target (tmux-command-text (receipt-command (concatenate 'string nonce ":target")))))
     (dolist (precondition (reverse preconditions))
@@ -231,7 +231,7 @@ Co-released consumers retain their original context across targetless operations
   (setf timeout (or timeout (slot-value client 'libtmux::timeout))
         output-limit (or output-limit (slot-value client 'libtmux::output-limit))
         arguments (coerce (argument-vector arguments) 'list)
-        then (and then (coerce (argument-vector then) 'list))
+        then (mapcar (lambda (command) (coerce (argument-vector command) 'list)) then)
         input (and input (octet-vector input)))
   (check-limits timeout output-limit)
   (check-command-envelope arguments)

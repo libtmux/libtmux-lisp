@@ -86,6 +86,19 @@
                    argv)
       (funcall (slot-value transport 'action)))))
 
+(defclass before-command-transport (libtmux.internal::subprocess-transport)
+  ((text :initarg :text)
+   (action :initarg :action))
+  (:documentation "Runs real tmux and calls ACTION once, right before TEXT is in a command."))
+
+(defmethod libtmux.internal::execute-command :before
+    ((transport before-command-transport) argv &key &allow-other-keys)
+  (with-slots (text action) transport
+    (when (and action (find-if (lambda (argument)
+                                 (and (stringp argument) (search text argument)))
+                               argv))
+      (funcall (shiftf action nil)))))
+
 (defun release-after-output (client program text)
   "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
 The end of the output can be missing when a program exits right after writing,
@@ -339,33 +352,105 @@ so a program whose output a test asserts holds on until the test has seen it."
       (is (null (multiple-value-list (libtmux:close-program owner))))
       (is (eq :closed (libtmux:program-state owner))))))
 
+(defun respawn-from-a-hook (fixture pane &rest command)
+  "Respawn PANE with COMMAND from an event's hook, for which tmux runs no hook."
+  (fixture-ok fixture "set-hook" "-p" "-t" pane "pane-title-changed"
+              (libtmux.internal::tmux-command-text
+               (list* "respawn-pane" "-k" "-t" pane command)))
+  (fixture-ok fixture "select-pane" "-t" pane "-T" "respawn"))
+
+(defun respawn-from-a-command (fixture pane &rest command)
+  (apply #'fixture-ok fixture "respawn-pane" "-k" "-t" pane command))
+
+(defun await-pane-row (fixture pane row)
+  "Wait until ROW is PANE's dead flag, exit status and, if it prints one, pid."
+  (loop with actual
+        repeat 200
+        do (setf actual (string-right-trim
+                         '(#\Newline)
+                         (fixture-ok fixture "display-message" "-p" "-t" pane
+                                     "#{pane_dead}|#{pane_dead_status}|#{?pane_pid,pid,}")))
+        until (string= row actual) do (sleep 1/20)
+        finally (unless (string= row actual)
+                  (error "Pane ~A shows ~S, not ~S" pane actual row))))
+
 (test owned-program-refuses-another-process-in-its-pane
+  ;; OWNED and REPLACEMENT are what the two processes run, and ROW is what the
+  ;; replacement leaves on the pane. Tmux 3.7 prints its process ID as well.
+  (loop
+    with ends-with-its-terminal = '("/bin/sleep" "1000")
+    with outlives-its-terminal
+      = '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000")
+    with live = '("/bin/sleep" "2000")
+    with exited = '("/bin/sh" "-c" "exit 3")
+    with terminal-closed = '("/bin/sh" "-c" "trap '' HUP; exec 0<&- 1>&- 2>&-; exec sleep 2000")
+    for (label owned respawn replacement row)
+      in `(("live" ,ends-with-its-terminal respawn-from-a-command ,live "0||pid")
+           ("exited" ,ends-with-its-terminal respawn-from-a-command ,exited "1|3|")
+           ("live without a terminal"
+            ,ends-with-its-terminal respawn-from-a-command ,terminal-closed "0||")
+           ;; Respawned by a hook, which leaves no mark. The process ID gives
+           ;; the first away; for the others the owned process shows that the
+           ;; pane's exit, or the lack of one, is not its own.
+           ("live, from a hook, with the owned program alive"
+            ,outlives-its-terminal respawn-from-a-hook ,live "0||pid")
+           ("exited, from a hook, with the owned program alive"
+            ,outlives-its-terminal respawn-from-a-hook ,exited "1|3|")
+           ("live without a terminal, from a hook, with the owned program gone"
+            ,ends-with-its-terminal respawn-from-a-hook ,terminal-closed "0||"))
+    do (with-tmux-fixture (fixture)
+         (with-owned-program-client (client fixture)
+           (let* ((owner (libtmux:start-program client owned))
+                  (process (slot-value owner 'libtmux.internal::process))
+                  (pane (libtmux:id (libtmux:program-pane owner))))
+             (when (eq owned outlives-its-terminal) (release-until-ready client owner))
+             (apply respawn fixture pane replacement)
+             (await-pane-row fixture pane
+                             (if (libtmux.internal::version-at-least-p
+                                  (libtmux:tmux-version client) "3.8")
+                                 row
+                                 (format nil "~Apid" (string-right-trim "pid" row))))
+             (when (eq owned ends-with-its-terminal)
+               (libtmux.internal::poll-owned (list (list :process process :input)) 10))
+             (let ((others (fixture-processes fixture)))
+               (handler-case
+                   (fail "~A: the wait returned exit status ~A" label
+                         (libtmux:result-exit-status (libtmux:wait-program owner :timeout 5)))
+                 (libtmux:libtmux-error (condition)
+                   (is (typep condition 'libtmux:program-replaced)
+                       "~A: the wait signalled ~S" label (type-of condition))))
+               (handler-case (progn (libtmux:close-program owner)
+                                    (fail "~A: the close removed the pane" label))
+                 (libtmux:program-cleanup-failed (condition)
+                   (is (eq owner (libtmux:error-program condition)))
+                   (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
+               (is (equal others (fixture-processes fixture)) "~A: the panes changed" label)
+               (is (eq :running (libtmux:program-state owner))))
+             (libtmux:terminate-program owner :signal :kill)
+             ;; Once the pane is gone the owner closes.
+             (when (eq :running (libtmux:program-state owner))
+               (fixture-ok fixture "kill-pane" "-t" pane)
+               (libtmux:close-program owner)
+               (is (eq :closed (libtmux:program-state owner)))))))))
+
+(test owned-program-exit-during-a-read-is-its-own
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
-             (pane (libtmux:id (libtmux:program-pane owner))))
-        (flet ((process ()
-                 (fixture-ok fixture "display-message" "-p" "-t" pane
-                             "#{pane_dead} #{pane_pid}")))
-          (let ((started (process)))
-            ;; Another actor puts a process of its own in the pane.
-            (fixture-ok fixture "respawn-pane" "-k" "-t" pane "/bin/sleep" "2000")
-            (let ((other (process)))
-              (is (string/= started other))
-              (signals libtmux:program-replaced (libtmux:wait-program owner :timeout 2))
-              (handler-case (progn (libtmux:close-program owner)
-                                   (fail "The close removed another actor's process"))
-                (libtmux:program-cleanup-failed (condition)
-                  (is (eq owner (libtmux:error-program condition)))
-                  (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
-              ;; That process is still running in the session, untouched.
-              (is (equal other (process)))
-              (is (eq :running (libtmux:program-state owner))))))
-        ;; Once the pane is gone the owner closes.
-        (fixture-ok fixture "kill-pane" "-t" pane)
-        (libtmux:close-program owner)
-        (is (eq :closed (libtmux:program-state owner)))
-        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+      (libtmux:with-program (owner client '("/bin/sh" "-c" "read -r _; exit 7"))
+        (let ((pane (libtmux:id (libtmux:program-pane owner)))
+              (process (slot-value owner 'libtmux.internal::process)))
+          ;; Tmux collects the program after the wait has seen it alive and
+          ;; before the wait's command reads the pane.
+          (setf (slot-value client 'libtmux::transport)
+                (make-instance
+                 'before-command-transport
+                 :text "pane_dead_status"
+                 :action (lambda ()
+                           (fixture-ok fixture "send-keys" "-t" pane "Enter")
+                           (loop repeat 200
+                                 while (libtmux.internal::process-descriptor-current-p process)
+                                 do (sleep 1/20)))))
+          (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
 
 (test owned-program-terminates-after-its-pane-was-respawned
   (with-tmux-fixture (fixture)
