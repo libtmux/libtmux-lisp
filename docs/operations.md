@@ -568,6 +568,14 @@ Full program (ASDF loading, entry point):
 - A failure after the session exists signals `program-start-failed`, and a
   session that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
+- The owner records the process its start created. When another actor has
+  respawned the pane, `wait-program` and `terminate-program` signal
+  `program-replaced` instead of reporting or signalling that process.
+  `close-program` then leaves the session and signals
+  `program-cleanup-failed` with `program-replaced` as its cause; remove the
+  pane with `kill-pane` to end that process, and close again.
+- tmux 3.8 and newer print no process ID for a pane that has exited, so there
+  a replacement that has itself exited is not told apart from the program.
 - The end of a program's output can be missing when the program exits right
   after writing, on tmux 3.8 too. The exit status and signal are exact. A
   program whose last lines matter should stay alive until they are read, or

@@ -13,6 +13,7 @@
    (session :initform nil)
    (pane :initform nil)
    (daemon :initform nil)
+   (pid :initform nil)
    (state :initform :running)
    (result :initform nil)
    (cleanup-failures :initform nil))
@@ -22,8 +23,9 @@ WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
-capture operations. An owner whose cleanup failed stays open for another
-CLOSE-PROGRAM.
+capture operations. The owner records the process its start created; a pane
+that holds another one signals PROGRAM-REPLACED. An owner whose cleanup failed
+stays open for another CLOSE-PROGRAM.
 See also: LIBTMUX:START-PROGRAM, LIBTMUX:RUN-PROGRAM, LIBTMUX:WITH-PROGRAM,
 LIBTMUX:WAIT-PROGRAM, LIBTMUX:CLOSE-PROGRAM."))
 
@@ -111,16 +113,43 @@ A wait's deadline and token act between reads. A read cut short can cost the
 client its daemon witness, and with it every capture the client has handed out."
   (+ (monotonic-seconds) (slot-value (slot-value program 'client) 'libtmux::timeout)))
 
+(defun program-replaced (program)
+  (error 'libtmux:program-replaced
+         :program program :client (slot-value program 'client)
+         :message "The program's pane now holds a process its start did not create"))
+
 (defun program-status (program token deadline output-limit)
-  (call-with-current-program
-   program token deadline output-limit
-   (lambda (options)
-     (let ((pane (slot-value program 'pane)))
-       (parse-program-status
-        (apply #'printed-command (slot-value program 'client)
-               (list "display-message" "-p" "-t" (physical-target pane :pane)
-                     *program-status-format*)
-               :targets (list pane) options))))))
+  "Read the pane's status row; return dead flag, exit status, signal and PID.
+A process ID other than the one the start recorded is another actor's process."
+  (multiple-value-bind (dead status signal pid)
+      (call-with-current-program
+       program token deadline output-limit
+       (lambda (options)
+         (let ((pane (slot-value program 'pane)))
+           (parse-program-status
+            (apply #'printed-command (slot-value program 'client)
+                   (list "display-message" "-p" "-t" (physical-target pane :pane)
+                         *program-status-format*)
+                   :targets (list pane) options)))))
+    (let ((started (slot-value program 'pid)))
+      (when (and pid started (/= pid started)) (program-replaced program)))
+    (values dead status signal pid)))
+
+(defun call-with-program-process (program function)
+  "Call FUNCTION; tmux refuses its one dispatch if the pane holds another process.
+The check runs in tmux with the command, so no respawn fits between them. Tmux
+3.8 prints no process ID once a pane's terminal is closed, and such a pane
+passes."
+  (let ((pid (slot-value program 'pid)) (pane (slot-value program 'pane)))
+    (handler-case
+        (let ((*dispatch-preconditions*
+                (append (coerce *dispatch-preconditions* 'list)
+                        (and pid pane
+                             (list (list (physical-target pane :pane)
+                                         (format nil "#{||:#{==:#{pane_pid},~D},#{==:#{pane_pid},}}"
+                                                 pid)))))))
+          (funcall function))
+      (dispatch-precondition-failed () (program-replaced program)))))
 
 (defun record-program-cleanup-failure (program condition)
   (call-with-program-lock
@@ -170,8 +199,11 @@ the PID was not reused."
                     (call-with-current-program
                      program nil deadline output-limit
                      (lambda (options)
-                       (apply #'libtmux:kill-session client (slot-value program 'session)
-                              options)))
+                       (call-with-program-process
+                        program
+                        (lambda ()
+                          (apply #'libtmux:kill-session client
+                                 (slot-value program 'session) options)))))
                   ;; No capture finds the session any more: it is already gone.
                   (libtmux:stale-target () nil))))
           (error (condition)
@@ -216,6 +248,23 @@ is reported through the cleanup condition, which carries both."
            result)
       (unless settled
         (handler-case (libtmux:close-program program) (error () nil))))))
+
+(defun spawn-program (program argv cwd environment options)
+  "Replace the placeholder with ARGV; return the new process's ID.
+Tmux prints the ID in the command list that starts the process, so the ID is
+that process's even when it exits at once or another actor respawns the pane."
+  (let* ((pane (slot-value program 'pane))
+         (target (physical-target pane :pane))
+         (text (outcome-text
+                (apply #'perform-command (slot-value program 'client) (list pane)
+                       (append (list "respawn-pane" "-t" target "-k")
+                               (creation-options cwd environment argv nil t nil))
+                       :then (list "display-message" "-p" "-t" target "#{pane_pid}")
+                       options)))
+         (digits (string-right-trim '(#\Newline) text)))
+    (unless (and (plusp (length digits)) (every #'digit-char-p digits))
+      (error 'libtmux:decoding-error :message "Tmux did not print the program's process ID"))
+    (parse-integer digits)))
 
 (defun start-owned-program (client argv cwd environment width height
                             cancel-token timeout output-limit)
@@ -279,8 +328,8 @@ is reported through the cleanup condition, which carries both."
                      (apply #'perform-command client (list pane)
                             (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
                             (limits)))
-                   (respawn-entity client pane :pane t cwd environment argv nil t nil nil
-                                   (limits))
+                   (setf (slot-value program 'pid) (spawn-program program argv cwd environment
+                                                                 (limits)))
                    (setf settled t)
                    program)
                (error (condition) (setf settled t) (fail condition)))
@@ -351,11 +400,14 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
                                      program nil (program-read-deadline program)
                                      output-limit
                                      (lambda (options)
-                                       (apply #'libtmux:capture-pane-bytes
-                                              (slot-value program 'client)
-                                              (slot-value program 'pane)
-                                              :start (- history-lines) :join-lines t
-                                              options))))))
+                                       (call-with-program-process
+                                        program
+                                        (lambda ()
+                                          (apply #'libtmux:capture-pane-bytes
+                                                 (slot-value program 'client)
+                                                 (slot-value program 'pane)
+                                                 :start (- history-lines) :join-lines t
+                                                 options))))))))
                (call-with-program-lock
                 program
                 (lambda ()
@@ -388,9 +440,10 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
 (in-package #:libtmux)
 
 (defgeneric error-program (condition)
-  (:documentation "Return the program owner retained by a start or cleanup failure.
-The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return. No I/O.
-See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-CLEANUP-FAILURES."))
+  (:documentation "Return the program owner a program condition is about. No I/O.
+The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
+See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-REPLACED,
+PROGRAM-CLEANUP-FAILURES."))
 
 (define-condition program-start-failed (libtmux-error)
   ((program :initarg :program :reader error-program))
@@ -407,6 +460,18 @@ See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
 ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 See also: ERROR-PROGRAM, PROGRAM-CLEANUP-FAILURES, CLOSE-PROGRAM."))
+
+(define-condition program-replaced (libtmux-error)
+  ((program :initarg :program :reader error-program))
+  (:documentation "An owned program's pane holds a process its start did not create.
+Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
+instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
+session and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
+the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
+ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
+pane that has exited, so there a replacement that has itself exited is not
+told apart.
+See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)
   "Return PROGRAM's last observed lifecycle state without I/O.

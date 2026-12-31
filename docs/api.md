@@ -809,14 +809,14 @@ Applicable first argument types: [libtmux-error](#libtmux-error-type).
 
 `(error-program condition)`
 
-Return the program owner retained by a start or cleanup failure.
-The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return. No I/O.
+Return the program owner a program condition is about. No I/O.
+The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 
-See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-start-failed](#program-start-failed-type).
+See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 [Source](../src/program.lisp)
 
-Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-start-failed](#program-start-failed-type).
+Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 <a id="error-required-version-function"></a>
 
@@ -3280,8 +3280,9 @@ WITH-PROGRAM removes them and nothing else. The owner keeps the client it was
 started with, and its calls share that client's one-operation lease.
 WAIT-PROGRAM returns a PROGRAM-RESULT once the program has exited,
 TERMINATE-PROGRAM signals it, and PROGRAM-PANE supplies the pane for input and
-capture operations. An owner whose cleanup failed stays open for another
-CLOSE-PROGRAM.
+capture operations. The owner records the process its start created; a pane
+that holds another one signals PROGRAM-REPLACED. An owner whose cleanup failed
+stays open for another CLOSE-PROGRAM.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
 
@@ -3302,6 +3303,25 @@ See also: [close-program](#close-program-function), [error-program](#error-progr
 [Source](../src/program.lisp)
 
 Direct supertypes: [cleanup-failed](#cleanup-failed-type).
+
+<a id="program-replaced-type"></a>
+
+### program-replaced
+
+An owned program's pane holds a process its start did not create.
+Another actor respawned the pane. WAIT-PROGRAM and TERMINATE-PROGRAM signal this
+instead of reporting or signalling that process, and CLOSE-PROGRAM leaves the
+session and reports this as the ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove
+the pane with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
+ERROR-PROGRAM keeps the owner. Tmux 3.8 and newer print no process ID for a
+pane that has exited, so there a replacement that has itself exited is not
+told apart.
+
+See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: [libtmux-error](#libtmux-error-type).
 
 <a id="program-result-type"></a>
 

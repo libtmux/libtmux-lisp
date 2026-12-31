@@ -305,3 +305,32 @@ so a program whose output a test asserts holds on until the test has seen it."
       ;; The fixture's daemon has exited; nothing of the program remains.
       (is (null (multiple-value-list (libtmux:close-program owner))))
       (is (eq :closed (libtmux:program-state owner))))))
+
+(test owned-program-refuses-another-process-in-its-pane
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
+             (pane (libtmux:id (libtmux:program-pane owner))))
+        (flet ((process ()
+                 (fixture-ok fixture "display-message" "-p" "-t" pane
+                             "#{pane_dead} #{pane_pid}")))
+          (let ((started (process)))
+            ;; Another actor puts a process of its own in the pane.
+            (fixture-ok fixture "respawn-pane" "-k" "-t" pane "/bin/sleep" "2000")
+            (let ((other (process)))
+              (is (string/= started other))
+              (signals libtmux:program-replaced (libtmux:wait-program owner :timeout 2))
+              (signals libtmux:program-replaced (libtmux:terminate-program owner))
+              (handler-case (progn (libtmux:close-program owner)
+                                   (fail "The close removed another actor's process"))
+                (libtmux:program-cleanup-failed (condition)
+                  (is (eq owner (libtmux:error-program condition)))
+                  (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
+              ;; That process is still running in the session, untouched.
+              (is (equal other (process)))
+              (is (eq :running (libtmux:program-state owner))))))
+        ;; Once the pane is gone, so is the session, and the owner closes.
+        (fixture-ok fixture "kill-pane" "-t" pane)
+        (libtmux:close-program owner)
+        (is (eq :closed (libtmux:program-state owner)))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))

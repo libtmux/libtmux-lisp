@@ -69,9 +69,12 @@ Co-released consumers retain their original context across targetless operations
          (format-equal "start_time" (server-witness-start witness))
          (format-equal "version" (server-witness-version witness)))))
 
-(defun guarded-command (witness targets arguments nonce &optional preconditions)
+(defun guarded-command (witness targets arguments nonce &optional preconditions then)
+  ;; THEN shares ARGUMENTS' command list: it runs only after ARGUMENTS
+  ;; succeeded, and before tmux handles any other event.
   (let ((body (tmux-command-list
-               (list arguments (receipt-command (concatenate 'string nonce ":complete")))))
+               (append (list arguments) (and then (list then))
+                       (list (receipt-command (concatenate 'string nonce ":complete"))))))
         (reject-target (tmux-command-text (receipt-command (concatenate 'string nonce ":target")))))
     (dolist (precondition (reverse preconditions))
       (destructuring-bind (locator expression) precondition
@@ -220,7 +223,7 @@ Co-released consumers retain their original context across targetless operations
 
 (defun perform-command (client targets arguments &key input cancel-token timeout output-limit observe
                                                     minimum-version feature version-flags raw-read
-                                                    argument-builder
+                                                    argument-builder then
                        &aux (preconditions (owned-dispatch-preconditions *dispatch-preconditions*))
                          (context-check *dispatch-context-check*))
   (unless (or (null context-check) (functionp context-check))
@@ -228,12 +231,13 @@ Co-released consumers retain their original context across targetless operations
   (setf timeout (or timeout (slot-value client 'libtmux::timeout))
         output-limit (or output-limit (slot-value client 'libtmux::output-limit))
         arguments (coerce (argument-vector arguments) 'list)
+        then (and then (coerce (argument-vector then) 'list))
         input (and input (octet-vector input)))
   (check-limits timeout output-limit)
   (check-command-envelope arguments)
   (when (and raw-read preconditions)
     (invalid-argument "Payload-only reads do not accept dispatch preconditions"))
-  (when (and raw-read (or input observe (not (equal (first arguments) "show-buffer"))))
+  (when (and raw-read (or input observe then (not (equal (first arguments) "show-buffer"))))
     (invalid-argument "The payload-only read path is reserved for show-buffer"))
   (handler-bind ((libtmux:libtmux-error
                    (lambda (condition) (setf (slot-value condition 'libtmux::client) client))))
@@ -268,7 +272,8 @@ Co-released consumers retain their original context across targetless operations
                               (let ((effective (command-version-flags client prepared version-flags)))
                                 (if raw-read
                                     (guarded-read-command witness current effective)
-                                    (guarded-command witness current effective nonce preconditions))))
+                                    (guarded-command witness current effective nonce preconditions
+                                                     then))))
                            (libtmux:libtmux-error (condition)
                              (preflight-failure client requested-arguments start condition))))
                 (outcome (execute-tmux client encoded token
