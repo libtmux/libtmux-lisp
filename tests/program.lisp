@@ -9,8 +9,22 @@
                                 :config-file "/dev/null" :timeout 30)
      ,@body))
 
+(defun owned-programs-supported-p (client)
+  "True when CLIENT's tmux is 3.7 or newer, the release owned programs need."
+  (libtmux.internal::version-at-least-p (libtmux:tmux-version client) "3.7"))
+
+(defmacro with-owned-program-client ((client fixture) &body body)
+  "Run BODY as WITH-PROGRAM-CLIENT does; skip the test on a tmux older than 3.7."
+  `(with-program-client (,client ,fixture)
+     (if (owned-programs-supported-p ,client)
+         (progn ,@body)
+         (skip "Owned programs need tmux 3.7 or newer"))))
+
 (defun fixture-panes (fixture)
   (fixture-ok fixture "list-panes" "-a" "-F" "#{session_name} #{pane_id}"))
+
+(defun fixture-sessions (fixture)
+  (fixture-ok fixture "list-sessions" "-F" "#{session_id} #{session_name}"))
 
 (defclass reported-version-transport (libtmux.internal::subprocess-transport)
   ((version :initarg :version))
@@ -61,7 +75,7 @@ the test has seen it."
 
 (test owned-program-reports-exit-status-and-signal
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (libtmux:with-program
           (program client '("/bin/sh" "-c" "echo out; echo err >&2; read -r _; exit 7"))
         (release-after-output client program "err")
@@ -81,7 +95,7 @@ the test has seen it."
 
 (test owned-program-that-exits-at-once-is-still-observed
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (libtmux:with-program (program client '("/bin/true"))
         ;; The process is long gone before this first read of its pane.
         (libtmux:fetch-snapshot client)
@@ -93,7 +107,7 @@ the test has seen it."
 
 (test owned-program-pane-takes-input
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (libtmux:with-program
           (program client '("/bin/sh" "-c"
                             "read -r line; echo \"got <$line>\"; read -r _; exit 3"))
@@ -105,7 +119,7 @@ the test has seen it."
 
 (test owned-program-cleanup-removes-only-what-it-created
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (let ((before (fixture-panes fixture)) (owner nil))
         (is (equal (format nil "fixture %0~%") before))
         (libtmux:with-program (program client '("/bin/sleep" "1000"))
@@ -141,28 +155,55 @@ the test has seen it."
         (signals libtmux:unsupported-tmux (libtmux:run-program client '("/bin/true")))
         (is (equal before (fixture-panes fixture)))))))
 
-(test owned-program-gates-read-the-capability-registry
+(test owned-program-is-refused-below-tmux-3.7
+  (with-tmux-fixture (fixture)
+    (with-program-client (client fixture)
+      (if (owned-programs-supported-p client)
+          (skip "The refusal needs a daemon older than tmux 3.7")
+          (let ((sessions (fixture-sessions fixture))
+                (panes (fixture-panes fixture))
+                (actual (libtmux:tmux-version client)))
+            (dolist (call (list (lambda () (libtmux:start-program client '("/bin/true")))
+                                (lambda () (libtmux:run-program client '("/bin/true")))
+                                (lambda ()
+                                  (libtmux:with-program (program client '("/bin/true"))
+                                    (libtmux:wait-program program)))))
+              (handler-case (progn (funcall call)
+                                   (fail "A tmux ~A daemon was not refused" actual))
+                (libtmux:unsupported-capability (condition)
+                  (is (eq :program-owned (libtmux:error-feature condition)))
+                  (is (equal "3.7" (libtmux:error-required-version condition)))
+                  (is (equal actual (libtmux:error-actual-version condition)))
+                  (is (eq :not-dispatched
+                          (libtmux:outcome-status (libtmux:error-outcome condition)))))))
+            (is (equal (format nil "$0 fixture~%") sessions))
+            (is (equal sessions (fixture-sessions fixture)))
+            (is (equal panes (fixture-panes fixture)))
+            (is (zerop (nth-value 2 (fixture-command fixture "has-session" "-t" "fixture")))))))))
+
+(test owned-program-gate-reads-the-capability-registry
   (with-tmux-fixture (fixture)
     (with-program-client (client fixture)
       (let ((before (fixture-panes fixture)))
-        (dolist (feature '(:program-argv :program-owned))
-          (let ((libtmux.internal::*capability-registry*
-                  (mapcar (lambda (entry)
-                            (if (eq feature (getf entry :feature))
-                                (list* :minimum-version "99.0" entry)
-                                entry))
-                          libtmux.internal::*capability-registry*)))
-            (handler-case (progn (libtmux:start-program client '("/bin/true"))
-                                 (fail "~S was not gated" feature))
-              (libtmux:unsupported-capability (condition)
-                (is (eq feature (libtmux:error-feature condition)))
-                (is (equal "99.0" (libtmux:error-required-version condition)))))))
+        (let ((libtmux.internal::*capability-registry*
+                (mapcar (lambda (entry)
+                          (if (eq :program-owned (getf entry :feature))
+                              (list* :minimum-version "99.0" entry)
+                              entry))
+                        libtmux.internal::*capability-registry*)))
+          (handler-case (progn (libtmux:start-program client '("/bin/true"))
+                               (fail "The registry's release did not gate the start"))
+            (libtmux:unsupported-capability (condition)
+              (is (eq :program-owned (libtmux:error-feature condition)))
+              (is (equal "99.0" (libtmux:error-required-version condition))))))
         (is (equal before (fixture-panes fixture)))
-        (is (eql 0 (libtmux:result-exit-status (libtmux:run-program client '("/bin/true")))))))))
+        (when (owned-programs-supported-p client)
+          (is (eql 0 (libtmux:result-exit-status
+                      (libtmux:run-program client '("/bin/true"))))))))))
 
 (test owned-program-receives-literal-argv
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (let* ((directory (namestring (fixture-directory fixture)))
              (record (concatenate 'string directory "argv"))
              (arguments '("a b" "$HOME" "" "x;" ";" "#{pane_id}" "it's \"quoted\"" "\\" "λ"))
@@ -188,7 +229,7 @@ the test has seen it."
 
 (test owned-program-wait-is-bounded-and-terminate-signals
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (libtmux:with-program (program client '("/bin/sleep" "1000"))
         (let ((pane (libtmux:program-pane program))
               (transport (slot-value client 'libtmux::transport)))
@@ -220,7 +261,7 @@ the test has seen it."
 
 (test owned-program-output-is-bounded
   (with-tmux-fixture (fixture)
-    (with-program-client (client fixture)
+    (with-owned-program-client (client fixture)
       (let ((lines (concatenate
                     'string "i=0; while [ $i -lt 1500 ]; do echo \"line-$i $1\"; i=$((i+1)); done;"
                     " read -r _"))
@@ -251,7 +292,7 @@ the test has seen it."
 (test owned-program-start-and-cleanup-failures-keep-the-owner
   (let ((owner nil))
     (with-tmux-fixture (fixture)
-      (with-program-client (client fixture)
+      (with-owned-program-client (client fixture)
         ;; A placeholder that exits takes the new session with it mid-start.
         (let ((libtmux.internal::*program-placeholder* '("/bin/true")))
           (handler-case (progn (libtmux:start-program client '("/bin/sleep" "1000"))
@@ -261,13 +302,16 @@ the test has seen it."
               (is (eq :closed (libtmux:program-state (libtmux:error-program condition)))))))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))
         (setf owner (libtmux:start-program client '("/bin/sleep" "1000"))))
-      ;; The client is closed, so the session cannot be removed yet.
-      (handler-case (progn (libtmux:close-program owner) (fail "Cleanup did not fail"))
-        (libtmux:program-cleanup-failed (condition)
-          (is (eq owner (libtmux:error-program condition)))
-          (is (typep (libtmux:error-cause condition) 'libtmux:client-closed))))
-      (is (eq :running (libtmux:program-state owner)))
-      (is (= 1 (length (libtmux:program-cleanup-failures owner)))))
-    ;; The fixture's daemon has exited; nothing of the program remains.
-    (is (null (multiple-value-list (libtmux:close-program owner))))
-    (is (eq :closed (libtmux:program-state owner)))))
+      ;; No owner exists when the test was skipped on an older tmux.
+      (when owner
+        ;; The client is closed, so the session cannot be removed yet.
+        (handler-case (progn (libtmux:close-program owner) (fail "Cleanup did not fail"))
+          (libtmux:program-cleanup-failed (condition)
+            (is (eq owner (libtmux:error-program condition)))
+            (is (typep (libtmux:error-cause condition) 'libtmux:client-closed))))
+        (is (eq :running (libtmux:program-state owner)))
+        (is (= 1 (length (libtmux:program-cleanup-failures owner))))))
+    (when owner
+      ;; The fixture's daemon has exited; nothing of the program remains.
+      (is (null (multiple-value-list (libtmux:close-program owner))))
+      (is (eq :closed (libtmux:program-state owner))))))

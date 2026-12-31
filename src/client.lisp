@@ -130,7 +130,7 @@ arguments in a session of its own, returns its exit status or signal with the
 output tmux rendered, and removes that session. `libtmux:start-program`
 returns the owner instead, for `libtmux:wait-program`,
 `libtmux:terminate-program` and `libtmux:close-program`, and
-`libtmux:with-program` closes it on every exit.
+`libtmux:with-program` closes it on every exit. These need tmux 3.7 or newer.
 
 `libtmux:run-program`, `libtmux:start-program`, `libtmux:with-program`,
 `libtmux:wait-program`, `libtmux:terminate-program` and

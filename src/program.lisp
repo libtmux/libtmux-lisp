@@ -258,9 +258,9 @@ is reported through the cleanup condition, which carries both."
                                   ;; accepted the daemon and before the dispatch.
                                   (lambda (client witness targets)
                                     (when outer (funcall outer client witness targets))
-                                    (dolist (feature '(:program-argv :program-owned))
-                                      (check-command-capability
-                                       client feature (capability-minimum-version feature)))
+                                    (check-command-capability
+                                     client :program-owned
+                                     (capability-minimum-version :program-owned))
                                     (setf version (server-witness-version witness)
                                           (slot-value program 'daemon)
                                           (witness-descriptor witness)))))
@@ -487,8 +487,9 @@ is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds eac
 step's I/O. Arguments are checked before any effect. Tmux reports a program it
 cannot execute as exit status 1, not as an error here.
 
-A daemon below this library's tmux floor signals UNSUPPORTED-TMUX, and one
-below a registered requirement UNSUPPORTED-CAPABILITY, before a session is
+Owned programs need tmux 3.7 or newer. An older daemon signals
+UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
+this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes it and signals
 PROGRAM-START-FAILED; no step is retried.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
@@ -551,12 +552,14 @@ See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM."
                                   cancel-token timeout output-limit)
   "Run ARGV to completion in a session of its own and return its PROGRAM-RESULT.
 Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
-TIMEOUT, by default the client's, is one deadline for starting and waiting; the
-cleanup that follows has its own bound. A nonzero exit status is a result. On a
-deadline, a cancellation or any other failure the session is removed, which
-hangs up a program that is still running, and the failure is signalled. If that
-cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the original
-failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+Needs tmux 3.7 or newer; START-PROGRAM refuses an older daemon before a session
+is created. TIMEOUT, by default the client's, is one deadline for starting and
+waiting; the cleanup that follows has its own bound. A nonzero exit status is a
+result. On a deadline, a cancellation or any other failure the session is
+removed, which hangs up a program that is still running, and the failure is
+signalled. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
+with the original failure as ERROR-CAUSE and the cleanup's in
+PROGRAM-CLEANUP-FAILURES.
 See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."
   (check-type client client)
   (let* ((timeout (or timeout (slot-value client 'timeout)))
@@ -572,10 +575,11 @@ See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."
 
 (defmacro with-program ((name client argv &rest options) &body body)
   "Bind NAME to a program started from ARGV and close it on every exit.
-OPTIONS are START-PROGRAM's keyword options. Body declarations and multiple
-values are preserved, and so is the primary nonlocal exit. A cleanup failure
-after normal completion signals PROGRAM-CLEANUP-FAILED; during another exit it
-is retained in PROGRAM-CLEANUP-FAILURES.
+OPTIONS are START-PROGRAM's keyword options, and its refusal of a daemon older
+than tmux 3.7 comes before BODY runs. Body declarations and multiple values are
+preserved, and so is the primary nonlocal exit. A cleanup failure after normal
+completion signals PROGRAM-CLEANUP-FAILED; during another exit it is retained
+in PROGRAM-CLEANUP-FAILURES.
 See also: START-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, RUN-PROGRAM."
   (let ((owner (gensym "PROGRAM")))
     `(let ((,owner (start-program ,client ,argv ,@options)))

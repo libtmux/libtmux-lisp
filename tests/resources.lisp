@@ -302,7 +302,7 @@
     (signals libtmux:unsupported-tmux (libtmux.internal::supported-version "3.3a"))))
 
 (test capability-registry-names-each-requirement
-  (is (equal "3.3a" (libtmux.internal::capability-minimum-version :program-owned)))
+  (is (equal "3.7" (libtmux.internal::capability-minimum-version :program-owned)))
   (is (equal libtmux.internal::*minimum-tmux-version*
              (libtmux.internal::capability-minimum-version :program-argv)))
   (signals libtmux:invalid-argument

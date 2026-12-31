@@ -8,13 +8,12 @@
      :summary "Start a program in a pane from an executable and literal arguments that no shell reads."
      :minimum-version ,*minimum-tmux-version*
      :apis ("libtmux:new-session" "libtmux:new-window" "libtmux:split-pane"
-            "libtmux:respawn-pane" "libtmux:respawn-window"
-            "libtmux:start-program" "libtmux:run-program" "libtmux:with-program")
+            "libtmux:respawn-pane" "libtmux:respawn-window")
      :commands ((:name "new-session") (:name "new-window") (:name "split-window")
                 (:name "respawn-pane") (:name "respawn-window")))
     (:feature :program-owned :name "Owned programs"
      :summary "Run a program in a pane the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created."
-     :minimum-version ,*minimum-tmux-version*
+     :minimum-version "3.7"
      :apis ("libtmux:start-program" "libtmux:wait-program" "libtmux:terminate-program"
             "libtmux:close-program" "libtmux:run-program" "libtmux:with-program")
      :commands ((:name "new-session" :flags ("-d" "-F" "-P" "-s"))

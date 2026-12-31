@@ -17,10 +17,7 @@
         "libtmux:new-window",
         "libtmux:split-pane",
         "libtmux:respawn-pane",
-        "libtmux:respawn-window",
-        "libtmux:start-program",
-        "libtmux:run-program",
-        "libtmux:with-program"
+        "libtmux:respawn-window"
       ],
       "commands": [
         {
@@ -44,9 +41,9 @@
       "id": "program-owned",
       "name": "Owned programs",
       "summary": "Run a program in a pane the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created.",
-      "since": "3.3a",
+      "since": "3.7",
       "handling": "refuse",
-      "error": "libtmux:unsupported-tmux",
+      "error": "libtmux:unsupported-capability",
       "apis": [
         "libtmux:start-program",
         "libtmux:wait-program",

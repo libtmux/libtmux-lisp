@@ -1882,12 +1882,14 @@ conditions retaining the outcome; uncertain mutations are never retried.
 
 Run ARGV to completion in a session of its own and return its PROGRAM-RESULT.
 Combines START-PROGRAM, WAIT-PROGRAM and CLOSE-PROGRAM, whose options these are.
-TIMEOUT, by default the client's, is one deadline for starting and waiting; the
-cleanup that follows has its own bound. A nonzero exit status is a result. On a
-deadline, a cancellation or any other failure the session is removed, which
-hangs up a program that is still running, and the failure is signalled. If that
-cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the original
-failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+Needs tmux 3.7 or newer; START-PROGRAM refuses an older daemon before a session
+is created. TIMEOUT, by default the client's, is one deadline for starting and
+waiting; the cleanup that follows has its own bound. A nonzero exit status is a
+result. On a deadline, a cancellation or any other failure the session is
+removed, which hangs up a program that is still running, and the failure is
+signalled. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
+with the original failure as ERROR-CAUSE and the cleanup's in
+PROGRAM-CLEANUP-FAILURES.
 
 See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
 
@@ -2391,8 +2393,9 @@ is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds eac
 step's I/O. Arguments are checked before any effect. Tmux reports a program it
 cannot execute as exit status 1, not as an error here.
 
-A daemon below this library's tmux floor signals UNSUPPORTED-TMUX, and one
-below a registered requirement UNSUPPORTED-CAPABILITY, before a session is
+Owned programs need tmux 3.7 or newer. An older daemon signals
+UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
+this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes it and signals
 PROGRAM-START-FAILED; no step is retried.
 
@@ -2746,10 +2749,11 @@ See also: [pending-daemon-cleanups](#pending-daemon-cleanups-function), [start-d
 `(with-program (name client argv &rest options) &body body)`
 
 Bind NAME to a program started from ARGV and close it on every exit.
-OPTIONS are START-PROGRAM's keyword options. Body declarations and multiple
-values are preserved, and so is the primary nonlocal exit. A cleanup failure
-after normal completion signals PROGRAM-CLEANUP-FAILED; during another exit it
-is retained in PROGRAM-CLEANUP-FAILURES.
+OPTIONS are START-PROGRAM's keyword options, and its refusal of a daemon older
+than tmux 3.7 comes before BODY runs. Body declarations and multiple values are
+preserved, and so is the primary nonlocal exit. A cleanup failure after normal
+completion signals PROGRAM-CLEANUP-FAILED; during another exit it is retained
+in PROGRAM-CLEANUP-FAILURES.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [start-program](#start-program-function), [wait-program](#wait-program-function).
 
@@ -2857,7 +2861,7 @@ arguments in a session of its own, returns its exit status or signal with the
 output tmux rendered, and removes that session. `libtmux:start-program`
 returns the owner instead, for `libtmux:wait-program`,
 `libtmux:terminate-program` and `libtmux:close-program`, and
-`libtmux:with-program` closes it on every exit.
+`libtmux:with-program` closes it on every exit. These need tmux 3.7 or newer.
 
 `libtmux:run-program`, `libtmux:start-program`, `libtmux:with-program`,
 `libtmux:wait-program`, `libtmux:terminate-program` and
