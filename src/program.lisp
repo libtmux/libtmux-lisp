@@ -290,18 +290,33 @@ is reported through the cleanup condition, which carries both."
       (unless settled
         (handler-case (libtmux:close-program program) (error () nil))))))
 
+(defun spawn-commands (target argv cwd environment)
+  "Return the command that starts ARGV in pane ID TARGET and the read of its PID."
+  (values (append (list "respawn-pane" "-t" target "-k")
+                  (creation-options cwd environment argv nil t nil))
+          (list "display-message" "-p" "-t" target "#{pane_pid}")))
+
+(defun check-spawn-envelope (witness argv cwd environment)
+  "Signal INVALID-ARGUMENT unless the command that starts ARGV fits tmux's limit.
+Runs before the session exists, so the widest pane ID stands in for the pane's
+own: a command that fits here fits the pane it gets."
+  (let* ((target "%4294967295")
+         (pane (make-instance 'libtmux:pane :model :pane :identity target)))
+    (multiple-value-bind (spawn then) (spawn-commands target argv cwd environment)
+      (check-command-envelope spawn)
+      (check-command-envelope
+       (guarded-command witness (list pane) spawn (format nil "libtmux-~32,'0X" 0) nil then)))))
+
 (defun spawn-program (program argv cwd environment options)
   "Replace the placeholder with ARGV; return the new process's ID.
 Tmux prints the ID in the command list that starts the process, so the ID is
 that process's even when it exits at once or another actor respawns the pane."
   (let* ((pane (slot-value program 'pane))
-         (target (physical-target pane :pane))
          (text (outcome-text
-                (apply #'perform-command (slot-value program 'client) (list pane)
-                       (append (list "respawn-pane" "-t" target "-k")
-                               (creation-options cwd environment argv nil t nil))
-                       :then (list "display-message" "-p" "-t" target "#{pane_pid}")
-                       options)))
+                (multiple-value-bind (spawn then)
+                    (spawn-commands (physical-target pane :pane) argv cwd environment)
+                  (apply #'perform-command (slot-value program 'client) (list pane) spawn
+                         :then then options))))
          (digits (string-right-trim '(#\Newline) text)))
     (unless (and (plusp (length digits)) (every #'digit-char-p digits))
       (error 'libtmux:decoding-error :message "Tmux did not print the program's process ID"))
@@ -312,7 +327,8 @@ that process's even when it exits at once or another actor respawns the pane."
   (setf timeout (or timeout (slot-value client 'libtmux::timeout))
         output-limit (or output-limit (slot-value client 'libtmux::output-limit)))
   (check-limits timeout output-limit)
-  ;; Validate every argument before the first effect.
+  ;; Validate every argument before the first effect. The size of the command
+  ;; that carries them is checked once the daemon is known, before creation.
   (creation-options cwd environment argv nil t nil)
   (let* ((program (make-instance
                    'libtmux:program
@@ -354,6 +370,7 @@ that process's even when it exits at once or another actor respawns the pane."
                                     (check-command-capability
                                      client :program-owned
                                      (capability-minimum-version :program-owned))
+                                    (check-spawn-envelope witness argv cwd environment)
                                     (setf daemon (server-witness-pid witness)
                                           (slot-value program 'daemon-pid) daemon
                                           (slot-value program 'daemon)
@@ -590,8 +607,11 @@ omit them for tmux's default size.
 The session gets a unique name and holds a placeholder until the pane is set to
 outlive its process; then the program replaces the placeholder. Nothing else on
 the daemon is changed. TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT
-bounds each step's I/O. Arguments are checked before any effect. Tmux reports a
-program it cannot execute as exit status 1, not as an error here.
+bounds each step's I/O. Arguments are checked before any effect, and so is the
+size of the tmux command that carries ARGV, CWD and ENVIRONMENT: one over
+16,000 bytes with its quoting signals INVALID-ARGUMENT and creates nothing.
+Tmux reports a program it cannot execute as exit status 1, not as an error
+here.
 
 Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below

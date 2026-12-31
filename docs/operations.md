@@ -540,7 +540,10 @@ Full program (ASDF loading, entry point):
   `program-pane` then returns the new capture. It looks for that name, and on
   the daemon that created the session for its tmux ID, so a session another
   actor renamed is still found and removed.
-- Arguments are argv, as in creation: no shell reads them.
+- Arguments are argv, as in creation: no shell reads them. The tmux command
+  that carries them, the directory and the environment must fit 16,000 bytes
+  with its quoting; a larger one signals `invalid-argument` before a session
+  is created.
 - `wait-program` returns a `program-result`. `result-exit-status` is the exit
   status, or `result-signal` the signal that ended the program; a nonzero
   status is a result, not a condition.

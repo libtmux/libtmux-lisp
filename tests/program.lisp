@@ -408,3 +408,25 @@ so a program whose output a test asserts holds on until the test has seen it."
                              (libtmux:start-program client '("/bin/sleep" "1000")))))
           (setf (slot-value client 'libtmux::transport) transport)))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test owned-program-oversize-argv-creates-nothing
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((created nil)
+            (transport (slot-value client 'libtmux::transport)))
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance 'after-creation-transport
+                             :action (lambda () (setf created t))))
+        (unwind-protect
+             (progn
+               ;; One argument over tmux's 16,000-byte command limit, then
+               ;; 10,000 bytes of arguments that pass it only before quoting.
+               (signals libtmux:invalid-argument
+                 (libtmux:start-program
+                  client (list "/bin/echo" (make-string 20000 :initial-element #\a))))
+               (signals libtmux:invalid-argument
+                 (libtmux:start-program
+                  client (cons "/bin/echo" (make-list 5000 :initial-element "a")))))
+          (setf (slot-value client 'libtmux::transport) transport))
+        (is (not created))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
