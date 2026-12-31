@@ -466,21 +466,35 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
          (let ((deadline (+ (monotonic-seconds) timeout)))
            (multiple-value-bind (status signal)
                (await-program-exit program token deadline output-limit)
-             (let ((result (make-instance
-                            'libtmux:program-result
-                            :exit-status status :signal signal
-                            :output (call-with-current-program
-                                     program nil (program-read-deadline program)
-                                     output-limit
-                                     (lambda (options)
-                                       (call-with-program-process
-                                        program
-                                        (lambda ()
-                                          (apply #'libtmux:capture-pane-bytes
-                                                 (slot-value program 'client)
-                                                 (slot-value program 'pane)
-                                                 :start (- history-lines) :join-lines t
-                                                 options))))))))
+             (let ((result
+                     (flet ((result (output)
+                              (make-instance 'libtmux:program-result
+                                             :exit-status status :signal signal
+                                             :output output)))
+                       (handler-case
+                           (result
+                            (call-with-current-program
+                             program nil (program-read-deadline program) output-limit
+                             (lambda (options)
+                               (call-with-program-process
+                                program
+                                (lambda ()
+                                  (apply #'libtmux:capture-pane-bytes
+                                         (slot-value program 'client)
+                                         (slot-value program 'pane)
+                                         :start (- history-lines) :join-lines t
+                                         options))))))
+                         ;; The exit is known; only its output did not fit.
+                         (libtmux:output-limit-exceeded (condition)
+                           (error 'libtmux:program-output-limit-exceeded
+                                  :program program :cause condition
+                                  :result (result (make-array 0 :element-type
+                                                                '(unsigned-byte 8)))
+                                  :client (slot-value program 'client)
+                                  :outcome (libtmux:error-outcome condition)
+                                  :message (format nil "The program exited, but its ~
+                                                        output exceeds ~D bytes"
+                                                   output-limit)))))))
                (call-with-program-lock
                 program
                 (lambda ()
@@ -514,7 +528,7 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
   (:documentation "Return the program owner a program condition is about. No I/O.
 The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-REPLACED,
-PROGRAM-CLEANUP-FAILURES."))
+PROGRAM-OUTPUT-LIMIT-EXCEEDED, PROGRAM-CLEANUP-FAILURES."))
 
 (define-condition program-start-failed (libtmux-error)
   ((program :initarg :program :reader error-program))
@@ -532,6 +546,22 @@ See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
 ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 See also: ERROR-PROGRAM, PROGRAM-CLEANUP-FAILURES, CLOSE-PROGRAM."))
+
+(define-condition program-output-limit-exceeded (output-limit-exceeded)
+  ((program :initarg :program :reader error-program)
+   (result :initarg :result :reader error-result))
+  (:documentation "An owned program exited, but its output exceeds OUTPUT-LIMIT.
+WAIT-PROGRAM and RUN-PROGRAM signal this in place of OUTPUT-LIMIT-EXCEEDED once
+the exit is known. ERROR-RESULT keeps the exit status or signal. From
+WAIT-PROGRAM the owner stays open, and a wait with fewer HISTORY-LINES or a
+larger OUTPUT-LIMIT can still read the output.
+See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
+
+(defgeneric error-result (condition)
+  (:documentation "Return the PROGRAM-RESULT of a program whose output did not fit.
+RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
+empty. No I/O.
+See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, RESULT-EXIT-STATUS, RESULT-SIGNAL."))
 
 (define-condition program-replaced (libtmux-error)
   ((program :initarg :program :reader error-program))
@@ -631,7 +661,9 @@ RUN-PROGRAM."
 Reads the exit status or signal that tmux keeps on the retained pane, at
 intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
-bytes; tmux's own history-limit bounds how many lines exist to read. A program
+bytes; tmux's own history-limit bounds how many lines exist to read. Output
+over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
+the exit status or signal. A program
 that exits at once is still reported, because the pane outlives it. The end of
 the output can be missing when the program exits right after writing; the exit
 status and signal are exact.
@@ -687,7 +719,8 @@ is created. TIMEOUT, by default the client's, is one deadline for starting and
 waiting; the cleanup that follows has its own bound. A nonzero exit status is a
 result. On a deadline, a cancellation or any other failure the session is
 removed, which hangs up a program that is still running, and the failure is
-signalled. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
+signalled. Output over OUTPUT-LIMIT is such a failure; its
+PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
 with the original failure as ERROR-CAUSE and the cleanup's in
 PROGRAM-CLEANUP-FAILURES.
 See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT."

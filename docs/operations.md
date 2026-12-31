@@ -551,6 +551,10 @@ Full program (ASDF loading, entry point):
   it, as tmux rendered them: standard output and standard error merged, and
   the screen's blank rows kept. `:output-limit` bounds the bytes read, and
   tmux's `history-limit` bounds the lines that exist.
+- Output over `:output-limit` signals `program-output-limit-exceeded` once the
+  exit is known. Its `error-result` keeps the exit status or signal, with
+  empty output. After `wait-program` the owner stays open for a read with
+  fewer `:history-lines`; `run-program` has closed its owner by then.
 - The pane outlives its process, so a program that exits at once is still
   reported. tmux reports a program it cannot execute as exit status 1.
 - Waiting reads the retained pane at intervals that grow from 20 milliseconds

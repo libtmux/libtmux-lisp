@@ -430,3 +430,25 @@ so a program whose output a test asserts holds on until the test has seen it."
           (setf (slot-value client 'libtmux::transport) transport))
         (is (not created))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test owned-program-output-over-the-limit-keeps-the-exit-status
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      ;; About 100,000 bytes of history exceed the byte bound of the read
+      ;; that follows the exit.
+      (handler-case
+          (progn
+            (libtmux:run-program
+             client
+             (list "/bin/sh" "-c"
+                   "i=0; while [ $i -lt 1500 ]; do echo \"line-$i $1\"; i=$((i+1)); done; exit 7"
+                   "sh" (make-string 60 :initial-element #\.))
+             :height 10 :output-limit 20000)
+            (fail "The output fitted the limit"))
+        (libtmux:program-output-limit-exceeded (condition)
+          (let ((result (libtmux:error-result condition)))
+            (is (eql 7 (libtmux:result-exit-status result)))
+            (is (null (libtmux:result-signal result)))
+            (is (equalp #() (libtmux:result-output-bytes result))))
+          (is (eq :closed (libtmux:program-state (libtmux:error-program condition))))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))

@@ -51,6 +51,7 @@ See docs/index.md for the tutorial, API reference and current capability limits.
 
 [close-program](#close-program-function)
 [error-program](#error-program-function)
+[error-result](#error-result-function)
 [program-cleanup-failures](#program-cleanup-failures-function)
 [program-pane](#program-pane-function)
 [program-state](#program-state-function)
@@ -813,11 +814,11 @@ Applicable first argument types: [libtmux-error](#libtmux-error-type).
 Return the program owner a program condition is about. No I/O.
 The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 
-See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
+See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 [Source](../src/program.lisp)
 
-Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
+Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 <a id="error-required-version-function"></a>
 
@@ -828,6 +829,22 @@ Applicable first argument types: [program-cleanup-failed](#program-cleanup-faile
 Return an owned copy of the capability's minimum tmux release.
 
 [Source](../src/conditions.lisp)
+
+<a id="error-result-function"></a>
+
+### error-result
+
+`(error-result condition)`
+
+Return the PROGRAM-RESULT of a program whose output did not fit.
+RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
+empty. No I/O.
+
+See also: [program-output-limit-exceeded](#program-output-limit-exceeded-type), [result-exit-status](#result-exit-status-function), [result-signal](#result-signal-function).
+
+[Source](../src/program.lisp)
+
+Applicable first argument types: [program-output-limit-exceeded](#program-output-limit-exceeded-type).
 
 <a id="error-setting-function"></a>
 
@@ -1888,7 +1905,8 @@ is created. TIMEOUT, by default the client's, is one deadline for starting and
 waiting; the cleanup that follows has its own bound. A nonzero exit status is a
 result. On a deadline, a cancellation or any other failure the session is
 removed, which hangs up a program that is still running, and the failure is
-signalled. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
+signalled. Output over OUTPUT-LIMIT is such a failure; its
+PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner,
 with the original failure as ERROR-CAUSE and the cleanup's in
 PROGRAM-CLEANUP-FAILURES.
 
@@ -2652,7 +2670,9 @@ Wait until PROGRAM has exited and return its PROGRAM-RESULT.
 Reads the exit status or signal that tmux keeps on the retained pane, at
 intervals that grow from 20 milliseconds to one second, then captures the final
 screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
-bytes; tmux's own history-limit bounds how many lines exist to read. A program
+bytes; tmux's own history-limit bounds how many lines exist to read. Output
+over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
+the exit status or signal. A program
 that exits at once is still reported, because the pane outlives it. The end of
 the output can be missing when the program exits right after writing; the exit
 status and signal are exact.
@@ -3311,6 +3331,22 @@ See also: [close-program](#close-program-function), [error-program](#error-progr
 [Source](../src/program.lisp)
 
 Direct supertypes: [cleanup-failed](#cleanup-failed-type).
+
+<a id="program-output-limit-exceeded-type"></a>
+
+### program-output-limit-exceeded
+
+An owned program exited, but its output exceeds OUTPUT-LIMIT.
+WAIT-PROGRAM and RUN-PROGRAM signal this in place of OUTPUT-LIMIT-EXCEEDED once
+the exit is known. ERROR-RESULT keeps the exit status or signal. From
+WAIT-PROGRAM the owner stays open, and a wait with fewer HISTORY-LINES or a
+larger OUTPUT-LIMIT can still read the output.
+
+See also: [error-program](#error-program-function), [error-result](#error-result-function), [run-program](#run-program-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: [output-limit-exceeded](#output-limit-exceeded-type).
 
 <a id="program-replaced-type"></a>
 
