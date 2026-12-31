@@ -12,6 +12,7 @@ These files implement the core `libtmux` system; their internal package is priva
 | [src/transport](../src/transport.lisp) | Owned command outcomes, cancellation tokens and transport validation. |
 | [src/backend-sbcl](../src/backend-sbcl.lisp) | SBCL/Linux synchronization and native operating-system capability checks. |
 | [src/process-sbcl](../src/process-sbcl.lisp) | Bounded subprocess lifecycle, nonblocking pipe service and cleanup ownership. |
+| [src/capabilities](../src/capabilities.lisp) | The tmux floor and the version-gated feature registry behind capabilities.json. |
 | [src/client](../src/client.lisp) | Connection scopes, single-operation leases and explicit raw tmux commands. |
 | [src/command-policy](../src/command-policy.lisp) | Required built-in command meanings and daemon alias validation. |
 | [src/registry](../src/registry.lisp) | Typed captured fields, relationships and wire scalar validation. |

@@ -28,7 +28,7 @@
 
 (defparameter *root-files*
   '("libtmux.asd" "LICENSE" "README.md" "CHANGELOG.md" "qlfile" "qlfile.lock" "mise.toml"
-    ".tool-versions" "AGENTS.md" "verification.md"))
+    ".tool-versions" "AGENTS.md" "verification.md" "capabilities.json"))
 
 (defparameter *system-readmes*
   '("query/README.md" "regex/README.md" "json/README.md" "control/README.md"

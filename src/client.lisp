@@ -28,21 +28,18 @@
           (parse-integer version :start (1+ dot) :end suffix)
           (if suffix (1+ (- (char-code (char version suffix)) (char-code #\a))) 0))))
 
-(defun supported-version (text)
-  (let ((components (version-components text)))
-    (unless (loop for actual in components for minimum in '(3 3 1)
-                  when (> actual minimum) return t
-                  when (< actual minimum) return nil
-                  finally (return t))
-      (error 'libtmux:unsupported-tmux
-             :message (format nil "tmux 3.3a or newer is required; found ~A" text)))
-    (copy-seq text)))
-
 (defun version-at-least-p (actual minimum)
   (loop for value in (version-components actual) for bound in (version-components minimum)
         when (> value bound) return t
         when (< value bound) return nil
         finally (return t)))
+
+(defun supported-version (text)
+  (unless (version-at-least-p text *minimum-tmux-version*)
+    (error 'libtmux:unsupported-tmux
+           :message (format nil "tmux ~A or newer is required; found ~A"
+                            *minimum-tmux-version* text)))
+  (copy-seq text))
 
 (defstruct operation token owner)
 

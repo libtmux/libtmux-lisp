@@ -49,6 +49,12 @@ Read next: [public API](api.md), [query API](query-api.md),
   that range. An unreviewed neighboring release is rejected, not mapped to
   another version's schema.
 
+[capabilities.json](../capabilities.json) states, for the documentation site,
+which tmux release each listed feature needs and what this library does below
+it. `mise run docs` generates it from the registry the version checks read, and
+`mise run check` fails when the two differ. It lists the program features so
+far; the other version-dependent operations are not recorded in it yet.
+
 Commands and coverage: [verification](../verification.md).
 
 ## Before adopting

@@ -295,3 +295,14 @@
                   '("PATH=/usr/bin" "TMUX=/tmp/s,1,0" "TMUX_PANE=%1"
                     "LIBTMUX_SOCKET=ambient" "LIBTMUX_SOCKET_PATH=/ambient/sock"))))
     (is (equal '("PATH=/usr/bin") cleaned))))
+
+(test floor-check-reads-the-published-minimum
+  (is (equal "3.3a" (libtmux.internal::supported-version "3.3a")))
+  (let ((libtmux.internal::*minimum-tmux-version* "3.4"))
+    (signals libtmux:unsupported-tmux (libtmux.internal::supported-version "3.3a"))))
+
+(test capability-registry-names-each-requirement
+  (is (equal libtmux.internal::*minimum-tmux-version*
+             (libtmux.internal::capability-minimum-version :program-argv)))
+  (signals libtmux:invalid-argument
+    (libtmux.internal::capability-minimum-version :unknown)))

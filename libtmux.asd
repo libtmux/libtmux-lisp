@@ -18,6 +18,8 @@
                       :description "SBCL/Linux synchronization and native operating-system capability checks.")
                (:file "src/process-sbcl" :if-feature (:and :sbcl :linux :x86-64)
                       :description "Bounded subprocess lifecycle, nonblocking pipe service and cleanup ownership.")
+               (:file "src/capabilities"
+                      :description "The tmux floor and the version-gated feature registry behind capabilities.json.")
                (:file "src/client"
                       :description "Connection scopes, single-operation leases and explicit raw tmux commands.")
                (:file "src/command-policy"

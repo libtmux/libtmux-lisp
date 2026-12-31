@@ -1,0 +1,42 @@
+{
+  "schema": "libtmux-capabilities/1",
+  "port": "lisp",
+  "floor": {
+    "minimum": "3.3a"
+  },
+  "capabilities": [
+    {
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads.",
+      "since": "3.3a",
+      "handling": "refuse",
+      "error": "libtmux:unsupported-tmux",
+      "apis": [
+        "libtmux:new-session",
+        "libtmux:new-window",
+        "libtmux:split-pane",
+        "libtmux:respawn-pane",
+        "libtmux:respawn-window"
+      ],
+      "commands": [
+        {
+          "command": "new-session"
+        },
+        {
+          "command": "new-window"
+        },
+        {
+          "command": "split-window"
+        },
+        {
+          "command": "respawn-pane"
+        },
+        {
+          "command": "respawn-window"
+        }
+      ]
+    }
+  ],
+  "workarounds": []
+}
