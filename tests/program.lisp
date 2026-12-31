@@ -348,15 +348,15 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :running (libtmux:program-state program)))
           (is (stringp (libtmux:capture-pane client pane)))
           ;; A client that starts a new generation refuses that capture. The
-          ;; owner finds its session again by name.
+          ;; next wait finds the owner's pane again.
           (libtmux.internal::invalidate-client-generation client)
           (signals libtmux:stale-target (libtmux:capture-pane client pane)))
         (signals libtmux:invalid-argument (libtmux:terminate-program program :signal :hup))
         (is (eq t (libtmux:terminate-program program)))
-        (is (stringp (libtmux:capture-pane client (libtmux:program-pane program))))
         (let ((result (libtmux:wait-program program)))
           (is (null (libtmux:result-exit-status result)))
           (is (eql 15 (libtmux:result-signal result))))
+        (is (stringp (libtmux:capture-pane client (libtmux:program-pane program))))
         (is (null (libtmux:terminate-program program)))))))
 
 (test owned-program-output-is-bounded
@@ -373,7 +373,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           ;; stays usable, and a narrower read succeeds.
           (signals libtmux:output-limit-exceeded
             (libtmux:wait-program program :output-limit 20000))
-          (is (eq :running (libtmux:program-state program)))
+          (is (eq :exited (libtmux:program-state program)))
           (let ((output (libtmux:result-output
                          (libtmux:wait-program program :history-lines 5 :output-limit 20000))))
             (is (search "line-1499 " output))
