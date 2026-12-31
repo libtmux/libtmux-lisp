@@ -2685,8 +2685,8 @@ running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
 the wait never costs the client the captures it has handed out. Each read
 takes a fresh snapshot of the server, six tmux launches with its command. A
-pane or daemon that disappeared signals STALE-TARGET. The first completed wait
-fixes the result; later calls return it without I/O.
+pane that disappeared or a daemon that exited signals STALE-TARGET. The first
+completed wait fixes the result; later calls return it without I/O.
 
 See also: [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
 

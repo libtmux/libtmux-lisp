@@ -570,6 +570,8 @@ Full program (ASDF loading, entry point):
 - `:timeout` defaults to the client's, which is 30 seconds unless
   `open-client` was given another. `run-program` applies it to the start and
   the wait together, so a program that runs longer needs a larger `:timeout`.
+- A wait whose pane is gone, or whose daemon exited under it, signals
+  `stale-target`.
 - A wait that reaches its `:timeout` signals `deadline-exceeded` and a
   cancelled one `command-cancelled`. Either leaves the program running and the
   owner open. `run-program` closes its owner then, which hangs up the program.

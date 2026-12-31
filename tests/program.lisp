@@ -499,3 +499,15 @@ so a program whose output a test asserts holds on until the test has seen it."
         (release-after-output client owner "]")
         (is (search "[from the daemon][a b;$HOME]"
                     (libtmux:result-output (libtmux:wait-program owner))))))))
+
+(test owned-program-wait-reports-a-daemon-that-exited
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let* ((owner (libtmux:start-program client '("/bin/sleep" "1000")))
+             (thread (sb-thread:make-thread
+                      (lambda () (sleep 1/2) (fixture-command fixture "kill-server")))))
+        ;; The daemon exits under the wait and takes the session along.
+        (signals libtmux:stale-target (libtmux:wait-program owner :timeout 25))
+        (sb-thread:join-thread thread)
+        (is (null (multiple-value-list (libtmux:close-program owner))))
+        (is (eq :closed (libtmux:program-state owner)))))))

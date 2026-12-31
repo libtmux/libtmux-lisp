@@ -142,15 +142,27 @@ client its daemon witness, and with it every capture the client has handed out."
   "Read the pane's status row; return dead flag, exit status, signal and PID.
 A process ID other than the one the start recorded is another actor's process."
   (multiple-value-bind (dead status signal pid)
-      (call-with-current-program
-       program token deadline output-limit
-       (lambda (options)
-         (let ((pane (slot-value program 'pane)))
-           (parse-program-status
-            (apply #'printed-command (slot-value program 'client)
-                   (list "display-message" "-p" "-t" (physical-target pane :pane)
-                         *program-status-format*)
-                   :targets (list pane) options)))))
+      (handler-case
+          (call-with-current-program
+           program token deadline output-limit
+           (lambda (options)
+             (let ((pane (slot-value program 'pane)))
+               (parse-program-status
+                (apply #'printed-command (slot-value program 'client)
+                       (list "display-message" "-p" "-t" (physical-target pane :pane)
+                             *program-status-format*)
+                       :targets (list pane) options)))))
+        ;; A daemon that exited took the pane along, however the read failed.
+        (libtmux:command-failed (condition)
+          (if (and (not (typep condition '(or libtmux:command-cancelled
+                                           libtmux:deadline-exceeded
+                                           libtmux:output-limit-exceeded)))
+                   (program-daemon-gone-p program 1/2))
+              (error 'libtmux:stale-target
+                     :client (slot-value program 'client) :cause condition
+                     :outcome (libtmux:error-outcome condition)
+                     :message "The program's daemon has exited")
+              (error condition))))
     (let ((started (slot-value program 'pid)))
       (when (and pid started (/= pid started)) (program-replaced program)))
     (values dead status signal pid)))
@@ -216,13 +228,14 @@ named DAEMON as its parent, so the descriptor is not for a reused ID."
           ((and (eql daemon (process-parent pid)) (process-descriptor-current-p fd)) fd)
           (t (close-descriptor fd) nil))))
 
-(defun program-daemon-gone-p (program)
-  "True once the daemon that held PROGRAM's session has exited, taking it along."
+(defun program-daemon-gone-p (program &optional (seconds 0))
+  "True once the daemon that held PROGRAM's session has exited, taking it along.
+Waits up to SECONDS for that exit."
   (call-with-program-lock
    program
    (lambda ()
      (let ((fd (slot-value program 'daemon)))
-       (and fd (poll-owned (list (list :daemon fd :input)) 0) t)))))
+       (and fd (poll-owned (list (list :daemon fd :input)) seconds) t)))))
 
 (defun retire-program (program state)
   (call-with-program-lock
@@ -681,8 +694,8 @@ running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
 the wait never costs the client the captures it has handed out. Each read
 takes a fresh snapshot of the server, six tmux launches with its command. A
-pane or daemon that disappeared signals STALE-TARGET. The first completed wait
-fixes the result; later calls return it without I/O.
+pane that disappeared or a daemon that exited signals STALE-TARGET. The first
+completed wait fixes the result; later calls return it without I/O.
 See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM."
   (check-type program program)
   (check-type cancel-token (or null cancellation-token))
