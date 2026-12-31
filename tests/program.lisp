@@ -666,6 +666,53 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :closed (libtmux:program-state (libtmux:error-program condition))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
+(test owned-program-output-that-is-gone-keeps-the-exit-status
+  ;; Another actor runs COMMAND after the wait has read the exit and before it
+  ;; reads the output.
+  (loop
+    for (command cause) in '((("kill-server") libtmux:stale-target)
+                             (("kill-pane" "-t" :pane) libtmux:stale-target)
+                             (("respawn-pane" "-k" "-t" :pane "/bin/sleep" "2000")
+                              libtmux:program-replaced))
+    do (with-tmux-fixture (fixture)
+         (with-owned-program-client (client fixture)
+           (let* ((owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7")))
+                  (pane (libtmux:id (libtmux:program-pane owner))))
+             (setf (slot-value client 'libtmux::transport)
+                   (make-instance 'before-command-transport :text "capture-pane"
+                                  :action (lambda ()
+                                            (apply #'fixture-command fixture
+                                                   (substitute pane :pane command)))))
+             ;; The second wait finds what the first one left.
+             (loop repeat 2
+                   do (handler-case
+                          (progn (libtmux:wait-program owner)
+                                 (fail "~A: the wait returned a result" (first command)))
+                        (libtmux:libtmux-error (condition)
+                          (is (typep condition 'libtmux:program-output-unavailable)
+                              "~A: the wait signalled ~S" (first command) (type-of condition))
+                          (when (typep condition 'libtmux:program-output-unavailable)
+                            (is (typep condition 'libtmux:stale-target))
+                            (is (eql 7 (libtmux:result-exit-status
+                                        (libtmux:error-result condition))))
+                            (is (typep (libtmux:error-cause condition) cause))))))
+             (is (eq :exited (libtmux:program-state owner)))
+             (when (equal "respawn-pane" (first command))
+               (fixture-ok fixture "kill-pane" "-t" pane))
+             (libtmux:close-program owner)
+             (is (eq :closed (libtmux:program-state owner)))))))
+  ;; RUN-PROGRAM closes its owner and signals the same.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (setf (slot-value client 'libtmux::transport)
+            (make-instance 'before-command-transport :text "capture-pane"
+                           :action (lambda () (fixture-command fixture "kill-server"))))
+      (handler-case (progn (libtmux:run-program client '("/bin/sh" "-c" "exit 7"))
+                           (fail "The run returned a result"))
+        (libtmux:program-output-unavailable (condition)
+          (is (eql 7 (libtmux:result-exit-status (libtmux:error-result condition))))
+          (is (eq :closed (libtmux:program-state (libtmux:error-program condition)))))))))
+
 (test owned-program-wait-is-cancelled-from-another-thread
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)

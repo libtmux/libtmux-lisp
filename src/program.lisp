@@ -21,6 +21,7 @@ The owner's name follows as one more argument, which the shell ignores.")
    (pid :initform nil)
    (process :initform nil)
    (state :initform :running)
+   (exit :initform nil)
    (result :initform nil)
    (cleanup-failures :initform nil))
   (:documentation "A program this library started in a tmux session of its own.
@@ -172,27 +173,11 @@ tmux collected the program's process after the format was made: then ask again."
                :program program :client (slot-value program 'client)
                :message "The program's pane now holds a process its start did not create"))))
 
-(defun program-status (program token deadline output-limit)
-  "Read the pane's status row; return dead flag, exit status and signal."
-  (handler-case
-      (call-with-current-program
-       program token deadline output-limit
-       (lambda (options)
-         (let ((pane (slot-value program 'pane)))
-           (values-list
-            (call-with-owned-pane
-             program
-             (lambda (owned)
-               (let ((row (multiple-value-list
-                           (parse-program-status
-                            (apply #'printed-command (slot-value program 'client)
-                                   (list "display-message" "-p" "-t"
-                                         (physical-target pane :pane)
-                                         (format nil "~A|#{?~A,1,0}"
-                                                 *program-status-format* owned))
-                                   :targets (list pane) options)))))
-                 (and (fourth row) row))))))))
-    ;; A daemon that exited took the pane along, however the read failed.
+(defun call-with-program-daemon (program function)
+  "Call FUNCTION, which reads PROGRAM's pane; return its values.
+A daemon that exited took the pane along, however the read then failed, so that
+signals STALE-TARGET like any other pane that is gone."
+  (handler-case (funcall function)
     (libtmux:command-failed (condition)
       (if (and (not (typep condition '(or libtmux:command-cancelled
                                        libtmux:deadline-exceeded
@@ -203,6 +188,29 @@ tmux collected the program's process after the format was made: then ask again."
                  :outcome (libtmux:error-outcome condition)
                  :message "The program's daemon has exited")
           (error condition)))))
+
+(defun program-status (program token deadline output-limit)
+  "Read the pane's status row; return dead flag, exit status and signal."
+  (call-with-program-daemon
+   program
+   (lambda ()
+     (call-with-current-program
+      program token deadline output-limit
+      (lambda (options)
+        (let ((pane (slot-value program 'pane)))
+          (values-list
+           (call-with-owned-pane
+            program
+            (lambda (owned)
+              (let ((row (multiple-value-list
+                          (parse-program-status
+                           (apply #'printed-command (slot-value program 'client)
+                                  (list "display-message" "-p" "-t"
+                                        (physical-target pane :pane)
+                                        (format nil "~A|#{?~A,1,0}"
+                                                *program-status-format* owned))
+                                  :targets (list pane) options)))))
+                (and (fourth row) row)))))))))))
 
 (defun call-with-program-process (program function)
   "Call FUNCTION; tmux refuses its one dispatch if the pane holds another process.
@@ -523,56 +531,70 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
                              :message "The program had not exited by the wait deadline"))
                     (when (funcall pause (min interval remaining)) (cancelled)))))))))
 
+(defun capture-program-output (program history-lines output-limit)
+  (call-with-program-daemon
+   program
+   (lambda ()
+     (call-with-current-program
+      program nil (program-read-deadline program) output-limit
+      (lambda (options)
+        (call-with-program-process
+         program
+         (lambda ()
+           (apply #'libtmux:capture-pane-bytes
+                  (slot-value program 'client) (slot-value program 'pane)
+                  :start (- history-lines) :join-lines t options))))))))
+
+(defun read-program-result (program exit history-lines output-limit)
+  "Capture the output of a program that ended with EXIT, a status and a signal.
+A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
+  (flet ((result (output)
+           (make-instance 'libtmux:program-result
+                          :exit-status (first exit) :signal (second exit) :output output)))
+    (flet ((fail (type condition message)
+             (error type :program program :cause condition
+                         :result (result (make-array 0 :element-type '(unsigned-byte 8)))
+                         :client (slot-value program 'client)
+                         :outcome (libtmux:error-outcome condition) :message message)))
+      (handler-case (result (capture-program-output program history-lines output-limit))
+        (libtmux:output-limit-exceeded (condition)
+          (fail 'libtmux:program-output-limit-exceeded condition
+                (format nil "The program exited, but its output exceeds ~D bytes"
+                        output-limit)))
+        ((or libtmux:stale-target libtmux:program-replaced) (condition)
+          (fail 'libtmux:program-output-unavailable condition
+                (format nil "The program exited, but its output is gone: ~A" condition)))))))
+
 (defun await-owned-program (program token timeout history-lines output-limit)
   (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
     (integer-argument history-lines 0 2147483647 "History lines")
-    (multiple-value-bind (state result)
+    (destructuring-bind (state exit result)
         (call-with-program-lock
-         program (lambda () (values (slot-value program 'state) (slot-value program 'result))))
+         program (lambda ()
+                   (list (slot-value program 'state) (slot-value program 'exit)
+                         (slot-value program 'result))))
       (cond
         (result result)
         ((eq state :closed)
          (invalid-argument "The program is closed and retained no result"))
         (t
-         (let ((deadline (+ (monotonic-seconds) timeout)))
-           (multiple-value-bind (status signal)
-               (await-program-exit program token deadline output-limit)
-             (let ((result
-                     (flet ((result (output)
-                              (make-instance 'libtmux:program-result
-                                             :exit-status status :signal signal
-                                             :output output)))
-                       (handler-case
-                           (result
-                            (call-with-current-program
-                             program nil (program-read-deadline program) output-limit
-                             (lambda (options)
-                               (call-with-program-process
-                                program
-                                (lambda ()
-                                  (apply #'libtmux:capture-pane-bytes
-                                         (slot-value program 'client)
-                                         (slot-value program 'pane)
-                                         :start (- history-lines) :join-lines t
-                                         options))))))
-                         ;; The exit is known; only its output did not fit.
-                         (libtmux:output-limit-exceeded (condition)
-                           (error 'libtmux:program-output-limit-exceeded
-                                  :program program :cause condition
-                                  :result (result (make-array 0 :element-type
-                                                                '(unsigned-byte 8)))
-                                  :client (slot-value program 'client)
-                                  :outcome (libtmux:error-outcome condition)
-                                  :message (format nil "The program exited, but its ~
-                                                        output exceeds ~D bytes"
-                                                   output-limit)))))))
-               (call-with-program-lock
-                program
-                (lambda ()
-                  (when (eq :running (slot-value program 'state))
-                    (setf (slot-value program 'state) :exited))
-                  (or (slot-value program 'result)
-                      (setf (slot-value program 'result) result))))))))))))
+         ;; Once read, the exit stays known, whatever becomes of the pane.
+         (unless exit
+           (setf exit (multiple-value-list
+                       (await-program-exit program token (+ (monotonic-seconds) timeout)
+                                           output-limit)))
+           (call-with-program-lock
+            program
+            (lambda ()
+              (setf (slot-value program 'exit) exit)
+              (when (eq :running (slot-value program 'state))
+                (setf (slot-value program 'state) :exited)))))
+         (let ((result (read-program-result program exit history-lines output-limit)))
+           (call-with-program-lock
+            program
+            (lambda ()
+              (or (slot-value program 'result)
+                  (setf (slot-value program 'result) result))))))))))
 
 (defun terminate-owned-program (program signal)
   (let ((number (case signal
@@ -592,13 +614,15 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
   (:documentation "Return the program owner a program condition is about. No I/O.
 The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 See also: PROGRAM-START-FAILED, PROGRAM-CLEANUP-FAILED, PROGRAM-REPLACED,
-PROGRAM-OUTPUT-LIMIT-EXCEEDED, PROGRAM-CLEANUP-FAILURES."))
+PROGRAM-OUTPUT-LIMIT-EXCEEDED, PROGRAM-OUTPUT-UNAVAILABLE,
+PROGRAM-CLEANUP-FAILURES."))
 
 (defgeneric error-result (condition)
-  (:documentation "Return the PROGRAM-RESULT of a program whose output did not fit.
+  (:documentation "Return the PROGRAM-RESULT of a program whose output was not read.
 RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
 empty. No I/O.
-See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, RESULT-EXIT-STATUS, RESULT-SIGNAL."))
+See also: PROGRAM-OUTPUT-LIMIT-EXCEEDED, PROGRAM-OUTPUT-UNAVAILABLE,
+RESULT-EXIT-STATUS, RESULT-SIGNAL."))
 
 (define-condition program-start-failed (libtmux-error)
   ((program :initarg :program :reader error-program))
@@ -627,6 +651,16 @@ WAIT-PROGRAM the owner stays open, and a wait with fewer HISTORY-LINES or a
 larger OUTPUT-LIMIT can still read the output.
 See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
 
+(define-condition program-output-unavailable (stale-target)
+  ((program :initarg :program :reader error-program)
+   (result :initarg :result :reader error-result))
+  (:documentation "An owned program exited, but its output can no longer be read.
+Between WAIT-PROGRAM's read of the exit and its read of the output, the daemon
+exited or another actor removed or respawned the pane. ERROR-RESULT keeps the
+exit status or signal, and ERROR-CAUSE is the STALE-TARGET or PROGRAM-REPLACED
+that says which. Another WAIT-PROGRAM signals this again with the same exit.
+See also: ERROR-RESULT, ERROR-PROGRAM, WAIT-PROGRAM, RUN-PROGRAM."))
+
 (define-condition program-replaced (libtmux-error)
   ((program :initarg :program :reader error-program))
   (:documentation "An owned program's pane holds a process its start did not create.
@@ -647,8 +681,8 @@ See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)
   "Return PROGRAM's last observed lifecycle state without I/O.
-:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
-a result, and :CLOSED that the program's pane is gone.
+:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM has read
+how the program ended, and :CLOSED that the program's pane is gone.
 See also: WAIT-PROGRAM, CLOSE-PROGRAM."
   (libtmux.internal::call-with-program-lock
    program (lambda () (slot-value program 'libtmux.internal::state))))
@@ -755,8 +789,10 @@ running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
 the wait never costs the client the captures it has handed out. Each read
 takes a fresh snapshot of the server, six tmux launches with its command. A
-pane that disappeared or a daemon that exited signals STALE-TARGET. The first
-completed wait fixes the result; later calls return it without I/O.
+pane that disappeared or a daemon that exited signals STALE-TARGET; once the
+exit has been read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose
+ERROR-RESULT keeps the exit status or signal. The first completed wait fixes
+the result; later calls return it without I/O.
 See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM,
 PROGRAM-REPLACED."
   (check-type program program)
@@ -811,10 +847,11 @@ given, is one deadline for starting and waiting, so a longer program needs a
 larger one; the cleanup that follows has its own bound. A nonzero exit status is
 a result. On a deadline, a cancellation or any other failure the pane is
 removed, which hangs up a program that is still running, and the failure is
-signalled. Output over OUTPUT-LIMIT is such a failure; its
-PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
-that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
-original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+signalled. Output that exceeds OUTPUT-LIMIT or is gone is such a failure;
+PROGRAM-OUTPUT-LIMIT-EXCEEDED and PROGRAM-OUTPUT-UNAVAILABLE still carry the
+exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
+carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
+in PROGRAM-CLEANUP-FAILURES.
 On tmux 3.8 or newer the exit and output can be a second process's when a hook
 respawned the pane after the program had exited; see PROGRAM-REPLACED.
 See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT,

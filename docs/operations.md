@@ -575,7 +575,10 @@ Full program (ASDF loading, entry point):
   `open-client` was given another. `run-program` applies it to the start and
   the wait together, so a program that runs longer needs a larger `:timeout`.
 - A wait whose pane is gone, or whose daemon exited under it, signals
-  `stale-target`.
+  `stale-target`. If that happens after the exit was read and before the
+  output was, or the pane was respawned then, the condition is
+  `program-output-unavailable`, a `stale-target` whose `error-result` keeps the
+  exit status or signal. `run-program` signals it as well.
 - A wait that reaches its `:timeout` signals `deadline-exceeded` and a
   cancelled one `command-cancelled`. Either leaves the program running and the
   owner open. `run-program` closes its owner then, which hangs up the program.

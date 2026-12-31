@@ -65,7 +65,7 @@ See docs/index.md for the tutorial, API reference and current capability limits.
    #:run-program #:with-program #:program-state #:program-pane #:program-cleanup-failures
    #:program-result #:result-exit-status #:result-signal #:result-output #:result-output-bytes
    #:program-start-failed #:program-cleanup-failed #:program-replaced
-   #:program-output-limit-exceeded #:error-program #:error-result))
+   #:program-output-limit-exceeded #:program-output-unavailable #:error-program #:error-result))
 
 (defpackage #:libtmux.internal
   (:use #:cl)

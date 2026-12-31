@@ -821,11 +821,11 @@ Applicable first argument types: [libtmux-error](#libtmux-error-type).
 Return the program owner a program condition is about. No I/O.
 The owner may need CLOSE-PROGRAM even when START-PROGRAM did not return.
 
-See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
+See also: [program-cleanup-failed](#program-cleanup-failed-type), [program-cleanup-failures](#program-cleanup-failures-function), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-output-unavailable](#program-output-unavailable-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 [Source](../src/program.lisp)
 
-Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
+Applicable first argument types: [program-cleanup-failed](#program-cleanup-failed-type), [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-output-unavailable](#program-output-unavailable-type), [program-replaced](#program-replaced-type), [program-start-failed](#program-start-failed-type).
 
 <a id="error-required-version-function"></a>
 
@@ -843,15 +843,15 @@ Return an owned copy of the capability's minimum tmux release.
 
 `(error-result condition)`
 
-Return the PROGRAM-RESULT of a program whose output did not fit.
+Return the PROGRAM-RESULT of a program whose output was not read.
 RESULT-EXIT-STATUS or RESULT-SIGNAL says how the program ended; the output is
 empty. No I/O.
 
-See also: [program-output-limit-exceeded](#program-output-limit-exceeded-type), [result-exit-status](#result-exit-status-function), [result-signal](#result-signal-function).
+See also: [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-output-unavailable](#program-output-unavailable-type), [result-exit-status](#result-exit-status-function), [result-signal](#result-signal-function).
 
 [Source](../src/program.lisp)
 
-Applicable first argument types: [program-output-limit-exceeded](#program-output-limit-exceeded-type).
+Applicable first argument types: [program-output-limit-exceeded](#program-output-limit-exceeded-type), [program-output-unavailable](#program-output-unavailable-type).
 
 <a id="error-setting-function"></a>
 
@@ -1664,8 +1664,8 @@ See also: [capture-pane](#capture-pane-function), [refresh](#refresh-function), 
 `(program-state program)`
 
 Return PROGRAM's last observed lifecycle state without I/O.
-:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM returned
-a result, and :CLOSED that the program's pane is gone.
+:RUNNING means no exit has been observed yet, :EXITED that WAIT-PROGRAM has read
+how the program ended, and :CLOSED that the program's pane is gone.
 
 See also: [close-program](#close-program-function), [wait-program](#wait-program-function).
 
@@ -1917,10 +1917,11 @@ given, is one deadline for starting and waiting, so a longer program needs a
 larger one; the cleanup that follows has its own bound. A nonzero exit status is
 a result. On a deadline, a cancellation or any other failure the pane is
 removed, which hangs up a program that is still running, and the failure is
-signalled. Output over OUTPUT-LIMIT is such a failure; its
-PROGRAM-OUTPUT-LIMIT-EXCEEDED still carries the exit status in ERROR-RESULT. If
-that cleanup fails too, PROGRAM-CLEANUP-FAILED carries the owner, with the
-original failure as ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
+signalled. Output that exceeds OUTPUT-LIMIT or is gone is such a failure;
+PROGRAM-OUTPUT-LIMIT-EXCEEDED and PROGRAM-OUTPUT-UNAVAILABLE still carry the
+exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
+carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
+in PROGRAM-CLEANUP-FAILURES.
 On tmux 3.8 or newer the exit and output can be a second process's when a hook
 respawned the pane after the program had exited; see PROGRAM-REPLACED.
 
@@ -2706,8 +2707,10 @@ running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
 the wait never costs the client the captures it has handed out. Each read
 takes a fresh snapshot of the server, six tmux launches with its command. A
-pane that disappeared or a daemon that exited signals STALE-TARGET. The first
-completed wait fixes the result; later calls return it without I/O.
+pane that disappeared or a daemon that exited signals STALE-TARGET; once the
+exit has been read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose
+ERROR-RESULT keeps the exit status or signal. The first completed wait fixes
+the result; later calls return it without I/O.
 
 See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
 
@@ -3377,6 +3380,22 @@ See also: [error-program](#error-program-function), [error-result](#error-result
 [Source](../src/program.lisp)
 
 Direct supertypes: [output-limit-exceeded](#output-limit-exceeded-type).
+
+<a id="program-output-unavailable-type"></a>
+
+### program-output-unavailable
+
+An owned program exited, but its output can no longer be read.
+Between WAIT-PROGRAM's read of the exit and its read of the output, the daemon
+exited or another actor removed or respawned the pane. ERROR-RESULT keeps the
+exit status or signal, and ERROR-CAUSE is the STALE-TARGET or PROGRAM-REPLACED
+that says which. Another WAIT-PROGRAM signals this again with the same exit.
+
+See also: [error-program](#error-program-function), [error-result](#error-result-function), [run-program](#run-program-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
+Direct supertypes: [stale-target](#stale-target-type).
 
 <a id="program-replaced-type"></a>
 
