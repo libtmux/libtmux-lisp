@@ -190,25 +190,27 @@
              (is (not (leave "sleep 3; touch $1/silent" 1/2)))
              (is-true (leave "echo sent; sleep 30; touch $1/long" 1 1/2))
              (is-true (await-left-children))
-             (is (= descriptors (length (directory "/proc/self/fdinfo/*"))))
              (is-true (probe-file (file "answered")))
              (is-true (probe-file (file "interrupted")))
              (sleep 1)
              (is (null (probe-file (file "silent"))))
              (is (null (probe-file (file "long"))))
-             ;; The Lisp process can exit meanwhile, which ends the thread first. The
-             ;; exit of a child while interrupts wait holds back signals until then.
+             ;; The Lisp process can exit meanwhile, for which it interrupts the thread.
+             ;; The exit of a child while interrupts wait holds back signals until then.
              (libtmux.internal::call-uninterrupted
               (lambda ()
                 (sb-ext:run-program "/bin/true" '())
                 (leave "echo sent; sleep 20" 1)))
-             (let ((thread (find "libtmux left child" (sb-thread:list-all-threads)
-                                 :key #'sb-thread:thread-name :test #'equal)))
-               (sb-thread:terminate-thread thread)
-               (sb-thread:join-thread thread :default nil :timeout 10)
-               (is (not (sb-thread:thread-alive-p thread))))
+             (let ((reached nil))
+               (sb-thread:interrupt-thread
+                (find "libtmux left child" (sb-thread:list-all-threads)
+                      :key #'sb-thread:thread-name :test #'equal)
+                (lambda () (setf reached t)))
+               (is-true (loop repeat 100 thereis reached do (sleep 1/20))))
              (is-true (uiop:process-alive-p process))
-             (sb-posix:kill (- (uiop:process-info-pid process)) sb-posix:sigkill))
+             (sb-posix:kill (- (uiop:process-info-pid process)) sb-posix:sigkill)
+             (is-true (await-left-children))
+             (is (= descriptors (length (directory "/proc/self/fdinfo/*")))))
         (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
                                     :validate t :if-does-not-exist :ignore)))))
 
