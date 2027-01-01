@@ -434,13 +434,17 @@ so a program whose output a test asserts holds on until the test has seen it."
        :suite program-actors-integration)
   ;; OWNED and REPLACEMENT are what the two processes run, and ROW is what the
   ;; replacement leaves on the pane. Tmux 3.7 prints its process ID as well.
+  ;; A replacement that ignores the hangup outlives its pane, so it ends once
+  ;; the daemon's socket is gone.
   (loop
     with ends-with-its-terminal = '("/bin/sleep" "1000")
     with outlives-its-terminal
       = '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000")
     with live = '("/bin/sleep" "2000")
     with exited = '("/bin/sh" "-c" "exit 3")
-    with terminal-closed = '("/bin/sh" "-c" "trap '' HUP; exec 0<&- 1>&- 2>&-; exec sleep 2000")
+    with terminal-closed
+      = '("/bin/sh" "-c"
+          "trap '' HUP; exec 0<&- 1>&- 2>&-; while [ -S ${TMUX%%,*} ]; do sleep 0.1; done")
     for (label owned respawn replacement row)
       in `(("live" ,ends-with-its-terminal respawn-from-a-command ,live "0||pid")
            ("exited" ,ends-with-its-terminal respawn-from-a-command ,exited "1|3|")
