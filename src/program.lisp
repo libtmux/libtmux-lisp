@@ -508,23 +508,37 @@ Waits up to SECONDS for that exit."
         (program-process-descriptor pid (slot-value program 'daemon-pid))))
 
 (defun remove-program-pane (program deadline output-limit)
-  "Remove PROGRAM's pane and nothing else; return once it is gone."
-  (let ((limits (step-limits nil deadline output-limit)))
-    (call-with-pause
-     nil
-     (lambda (pause)
-       (handler-case
-           (call-repeating-steps
-            (slot-value program 'client) pause deadline
-            (lambda ()
-              (when (or (slot-value program 'id) (find-program-pane program limits))
-                ;; A start that ended early may not have learned its process.
-                (unless (slot-value program 'pid)
-                  (let ((pid (read-spawned-process program limits)))
-                    (when pid (adopt-program-process program pid))))
-                (perform-on-program-pane
-                 program limits (list "kill-pane" "-t" (slot-value program 'id))))))
-         (program-pane-gone () nil))))))
+  "Remove PROGRAM's pane and nothing else; return once it is gone.
+A hook of the user's can hold up the client long after tmux removed the pane. So
+each attempt gets half of the time that is left, at first a second of it, and the
+next one sees what became of the pane."
+  (let ((limits (step-limits nil deadline output-limit)) (patience 1))
+    (flet ((attempt-limits ()
+             (list :timeout (min patience (max 0 (/ (- deadline (monotonic-seconds)) 2)))
+                   :output-limit output-limit)))
+      (call-with-pause
+       nil
+       (lambda (pause)
+         (handler-case
+             (call-repeating-steps
+              (slot-value program 'client) pause deadline
+              (lambda ()
+                (when (or (slot-value program 'id) (find-program-pane program limits))
+                  ;; A start that ended early may not have learned its process.
+                  (unless (slot-value program 'pid)
+                    (let ((pid (read-spawned-process program limits)))
+                      (when pid (adopt-program-process program pid))))
+                  (handler-case
+                      (perform-on-program-pane
+                       program #'attempt-limits
+                       (list "kill-pane" "-t" (slot-value program 'id)))
+                    (libtmux:deadline-exceeded (condition)
+                      (setf patience (* 2 patience))
+                      (error 'program-reply-cut
+                             :client (slot-value program 'client) :cause condition
+                             :outcome (libtmux:error-outcome condition)
+                             :message "Tmux did not confirm in time that it removed the pane"))))))
+           (program-pane-gone () nil)))))))
 
 (defun close-owned-program (program timeout)
   (unless (eq :closed (libtmux:program-state program))
@@ -537,7 +551,8 @@ Waits up to SECONDS for that exit."
             (record-program-cleanup-failure program condition)
             (error 'libtmux:program-cleanup-failed
                    :resource program :cause condition :client (slot-value program 'client)
-                   :message (format nil "Cannot remove the pane started in session ~A: ~A"
+                   :message (format nil "Cannot confirm that the pane started in session ~A ~
+                                         is gone: ~A"
                                     (slot-value program 'name) condition)))))
       (retire-program program :closed)))
   (values))
@@ -574,7 +589,7 @@ is reported through the cleanup condition, which carries both."
            (error 'libtmux:program-cleanup-failed
                   :resource owner :cause primary :client (slot-value owner 'client)
                   :message (format nil "The run failed and its pane, started in ~
-                                        session ~A, was not removed: ~A"
+                                        session ~A, may still exist: ~A"
                                    (slot-value owner 'name) primary)))
           ((or primary cleanup) (error (or primary cleanup)))
           (t value))))
@@ -706,7 +721,7 @@ deadline keeps its own type."
         (error 'libtmux:program-start-failed
                :program program :cause condition :client (slot-value program 'client)
                :message (format nil "Cannot start the program~:[; its pane, started in ~
-                                     session ~A, was not removed~;~*~]: ~A"
+                                     session ~A, may still exist~;~*~]: ~A"
                                 closed (slot-value program 'name) condition)))))
 
 (defun start-owned-program (client argv cwd environment width height
@@ -1148,7 +1163,7 @@ thread, removes the pane first.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
 RUN-PROGRAM."
   (check-type client client)
-  (let ((libtmux.internal::*hook-failures-accepted* t))
+  (let ((libtmux.internal::*hooks-tolerated* t))
     (libtmux.internal::start-owned-program
      client argv cwd environment width height cancel-token timeout output-limit)))
 
@@ -1189,7 +1204,7 @@ See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT,
 RESULT-OUTPUT-PARTIAL-P, TERMINATE-PROGRAM, PROGRAM-REPLACED."
   (check-type program program)
   (check-type cancel-token (or null cancellation-token))
-  (let ((libtmux.internal::*hook-failures-accepted* t))
+  (let ((libtmux.internal::*hooks-tolerated* t))
     (libtmux.internal::await-owned-program
      program cancel-token timeout history-lines output-limit)))
 
@@ -1230,7 +1245,7 @@ the thread, waits for it.
 See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM,
 PROGRAM-REPLACED."
   (check-type program program)
-  (let ((libtmux.internal::*hook-failures-accepted* t))
+  (let ((libtmux.internal::*hooks-tolerated* t))
     (libtmux.internal::call-uninterrupted
      (lambda () (libtmux.internal::close-owned-program program timeout)))))
 

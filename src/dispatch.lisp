@@ -9,10 +9,20 @@ IDs. Persisted text is never accepted as executable format source.")
   "Private NIL/function checker called with client, witness and targets after preflight.
 Co-released consumers retain their original context across targetless operations.")
 
-(defvar *hook-failures-accepted* nil
-  "True while a command counts as done although a user's hook on it failed.
-Tmux drops the rest of a command list when one of its commands fails, so a list
-that printed its completion receipt and still exits nonzero did all its work.")
+(defvar *hooks-tolerated* nil
+  "True during a call whose tmux commands take a user's hooks as they come.
+A command that printed its completion receipt then counts as done, whatever exit
+status and messages a hook left.")
+
+(defun left-client-seconds (client)
+  "Return how long a tmux client may run on once CLIENT's call stops waiting, or NIL.
+A hook of the user's can hold up the client after the command itself. Tmux 3.5 to
+3.7 exits, and ends every session, when that hook then prints for a client that
+was killed. Five minutes outlast the hooks that people wait for."
+  (let ((witness (slot-value client 'libtmux::witness)))
+    (and *hooks-tolerated*
+         (not (and witness (version-at-least-p (server-witness-version witness) "3.8")))
+         300)))
 
 (define-condition dispatch-precondition-failed (libtmux:stale-target) ()
   (:documentation "An additional live guard refused the payload before dispatch."))
@@ -142,7 +152,7 @@ that printed its completion receipt and still exits nonzero did all its work.")
          (server-rejected (byte-prefix-p (receipt-bytes nonce "server") body))
          (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body))
          (unchecked (byte-prefix-p (receipt-bytes nonce "unchecked") body))
-         (hook-failed nil))
+         (done nil))
     (when (and entered-p
                (byte-prefix-p (receipt-bytes nonce "precondition") body))
       (setf (slot-value outcome 'libtmux::status) :not-dispatched
@@ -169,18 +179,21 @@ that printed its completion receipt and still exits nonzero did all its work.")
                                (not (mismatch complete bytes :start2 end)))))
           (setf (slot-value outcome 'libtmux::stdout)
                 (subseq bytes (length entered) (if completed end (length bytes)))
-                hook-failed (and completed (eq :failed (libtmux:outcome-status outcome))))
+                ;; Tmux drops the rest of a command list when one of its
+                ;; commands fails, so only a hook's failure can remain.
+                done (and completed *hooks-tolerated*
+                          (member (libtmux:outcome-status outcome) '(:succeeded :failed))))
           (when (and (member (libtmux:outcome-status outcome) '(:succeeded :failed)) (not completed))
             (setf (slot-value outcome 'libtmux::status) :unknown
                   (slot-value outcome 'libtmux::reason) :missing-completion-receipt)))
         (when (member (libtmux:outcome-status outcome) '(:succeeded :failed))
           (setf (slot-value outcome 'libtmux::status) :unknown
                 (slot-value outcome 'libtmux::reason) :missing-dispatch-receipt)))
-    (when (and (eq (libtmux:outcome-status outcome) :succeeded)
+    (when (and (not done) (eq (libtmux:outcome-status outcome) :succeeded)
                (plusp (length (slot-value outcome 'libtmux::stderr))))
       (setf (slot-value outcome 'libtmux::status) :unknown
             (slot-value outcome 'libtmux::reason) :diagnostic-output))
-    (if (and hook-failed *hook-failures-accepted*) outcome (check-outcome outcome))))
+    (if done outcome (check-outcome outcome))))
 
 (defun target-context-current-p (client target)
   (let ((snapshot (slot-value target 'libtmux::snapshot)))

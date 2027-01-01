@@ -348,9 +348,11 @@ failure signals CLEANUP-FAILED; the active owner still retains cleanup duty."))
                        (values nil nil))))))))))
 
 (defun execute-tmux (client arguments token timeout output-limit input &key keep-input-open)
-  (execute-command (slot-value client 'libtmux::transport)
-                   (client-argv client arguments) :input input :timeout timeout
-                   :output-limit output-limit :cancel-token token :keep-input-open keep-input-open))
+  (let ((*left-child-seconds* (left-client-seconds client)))
+    (execute-command (slot-value client 'libtmux::transport)
+                     (client-argv client arguments) :input input :timeout timeout
+                     :output-limit output-limit :cancel-token token
+                     :keep-input-open keep-input-open)))
 
 (in-package #:libtmux)
 
