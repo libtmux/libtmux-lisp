@@ -103,30 +103,36 @@
   ((edit :initform nil :accessor edit)
    (steps :initform nil :accessor steps))
   (:documentation "Runs real tmux and lets EDIT change what it replied to an owned program's step.
-EDIT gets the step's name and the reply's text and returns the text to hand on.
-STEPS has the name of each step sent, newest first."))
+EDIT gets the step's name and the reply's text and returns the text to hand on,
+or :UNREAD for a reply that the library did not read to its end in time. STEPS
+has the name of each step sent, newest first."))
 
 (defun step-name (argv)
-  "Return the tmux command that tells a guarded step in ARGV from the others, or NIL.
-An owned program's checks name pane formats too, so the order matters."
-  (when (find "if-shell" argv :test #'equal)
-    (find-if (lambda (name)
-               (find-if (lambda (argument) (search name argument)) argv))
-             '("new-session" "respawn-pane" "kill-pane" "capture-pane" "remain-on-exit"
-               "list-panes" "display-message"))))
+  "Return the tmux command that tells a guarded step in ARGV from the others.
+An owned program's checks name pane formats too, so the order matters. Every
+step is preceded by commands without a guard, here called preparation."
+  (if (find "if-shell" argv :test #'equal)
+      (find-if (lambda (name)
+                 (find-if (lambda (argument) (search name argument)) argv))
+               '("new-session" "respawn-pane" "kill-pane" "capture-pane" "remain-on-exit"
+                 "list-panes" "display-message"))
+      "preparation"))
 
 (defmethod libtmux.internal::execute-command :around
     ((transport edited-reply-transport) argv &key &allow-other-keys)
   (let ((outcome (call-next-method)) (step (step-name argv)))
-    (when step
-      (push step (steps transport))
-      (when (edit transport)
-        (setf (slot-value outcome 'libtmux::stdout)
-              (sb-ext:string-to-octets
-               (funcall (edit transport) step
-                        (sb-ext:octets-to-string (slot-value outcome 'libtmux::stdout)
-                                                 :external-format :latin-1))
-               :external-format :latin-1))))
+    (push step (steps transport))
+    (when (edit transport)
+      (let ((reply (funcall (edit transport) step
+                            (sb-ext:octets-to-string (slot-value outcome 'libtmux::stdout)
+                                                     :external-format :latin-1))))
+        (if (eq reply :unread)
+            (setf (slot-value outcome 'libtmux::status) :unknown
+                  (slot-value outcome 'libtmux::reason) :post-exit-drain
+                  (slot-value outcome 'libtmux::stdout)
+                  (make-array 0 :element-type '(unsigned-byte 8)))
+            (setf (slot-value outcome 'libtmux::stdout)
+                  (sb-ext:string-to-octets reply :external-format :latin-1)))))
     outcome))
 
 (defun map-lines (function text)
@@ -854,7 +860,8 @@ so a program whose output a test asserts holds on until the test has seen it."
     (with-owned-program-client (client fixture)
       (loop
         for (kind . edit) in (list (cons "row" #'cut-row) (cons "whole-row" #'empty-row)
-                                   (cons "receipt" #'cut-receipt))
+                                   (cons "receipt" #'cut-receipt)
+                                   (cons "unread" (constantly :unread)))
         for transport = (make-instance 'edited-reply-transport)
         for record = (format nil "~A~A" (namestring (fixture-directory fixture)) kind)
         do (setf (slot-value client 'libtmux::transport) transport)
@@ -862,7 +869,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                     (setf (edit transport) (first-of-each-step edit) (steps transport) nil)
                     (handler-case (funcall function)
                       (libtmux:libtmux-error (condition)
-                        (fail "~A with each first ~A cut signalled ~S: ~A"
+                        (fail "~A with each first reply spoilt (~A) signalled ~S: ~A"
                               name kind (type-of condition) condition)
                         nil)))
                   (sent (step) (count step (steps transport) :test #'string=)))
@@ -879,6 +886,9 @@ so a program whose output a test asserts holds on until the test has seen it."
                                        (libtmux:result-exit-status
                                         (libtmux:wait-program owner))))))
                  (is (equal (format nil "ran~%") (uiop:read-file-string record)))
+                 (is (stringp (cutting "The capture"
+                                       (lambda ()
+                                         (libtmux:id (libtmux:program-pane owner))))))
                  (cutting "The close" (lambda () (libtmux:close-program owner)))
                  (is (eq :closed (libtmux:program-state owner)))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))

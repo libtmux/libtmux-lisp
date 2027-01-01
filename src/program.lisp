@@ -149,11 +149,12 @@ signal names, and that name is looked up here."
 
 (defun step-repeatable-p (condition)
   "True when CONDITION kept a step from an answer and the step can run again.
-That is a listing or reply that tmux cut short, rows that changed while tmux
+That is a listing or reply that is not whole, rows that changed while tmux
 listed them, or a check of the daemon or the pane that refused the command."
   (typecase condition
     (program-reply-cut t)
-    ((or libtmux:decoding-error libtmux:incomplete-snapshot) (preflight-failed-p condition))
+    ((or libtmux:decoding-error libtmux:incomplete-snapshot libtmux:outcome-unknown)
+     (preflight-failed-p condition))
     (libtmux:stale-target
      (let ((outcome (libtmux:error-outcome condition)))
        (and outcome (eq :stale-server (libtmux:outcome-reason outcome)))))))
@@ -195,12 +196,14 @@ Every daemon numbers its panes from zero, so another one can have the same ID."
                 :message "The client now reaches another tmux daemon than the program's"))))
 
 (defun receipt-cut-p (outcome)
-  "True when tmux exited without an error but cut the receipt around a command.
-It can have run the command, or refused it."
-  (and (eql 0 (libtmux:outcome-exit-code outcome))
-       (member (libtmux:outcome-reason outcome)
-               '(:missing-dispatch-receipt :missing-completion-receipt))
-       t))
+  "True when tmux exited by itself but its receipt for a command is not whole.
+It can have run the command, or refused it. Tmux cuts a receipt at its time
+limit and exits 0. On a busy machine the library can also fail to read a reply
+to its end in the time it allows after the exit."
+  (case (libtmux:outcome-reason outcome)
+    ((:missing-dispatch-receipt :missing-completion-receipt)
+     (eql 0 (libtmux:outcome-exit-code outcome)))
+    (:post-exit-drain (and (libtmux:outcome-exit-code outcome) t))))
 
 (defun perform-uncertain-command (client arguments options)
   "Run ARGUMENTS; return the outcome, also when its receipt is cut."
@@ -816,7 +819,7 @@ reads; see PROGRAM-READ-DEADLINE."
                                   (apply #'libtmux:fetch-snapshot client (funcall limits))
                                 ;; Like the listing before a command: nothing was sent.
                                 ((or libtmux:decoding-error libtmux:incomplete-snapshot
-                                     libtmux:deadline-exceeded)
+                                     libtmux:outcome-unknown libtmux:deadline-exceeded)
                                     (condition)
                                   (preflight-failure client '("list-panes") start condition)))))
                        (check-program-daemon program (slot-value client 'libtmux::witness))
