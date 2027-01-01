@@ -401,8 +401,8 @@ Waits up to SECONDS for that exit."
               (record-program-cleanup-failure program condition)
               (error 'libtmux:program-cleanup-failed
                      :resource program :cause condition :client client
-                     :message (format nil "Cannot remove the program's pane: ~A"
-                                      condition)))))
+                     :message (format nil "Cannot remove the pane started in session ~A: ~A"
+                                      (slot-value program 'name) condition)))))
         (retire-program program :closed))))
   (values))
 
@@ -429,8 +429,9 @@ is reported through the cleanup condition, which carries both."
                          (error 'libtmux:program-cleanup-failed
                                 :resource program :cause primary
                                 :client (slot-value program 'client)
-                                :message (format nil "The run failed and its pane remains: ~A"
-                                                 primary))))
+                                :message (format nil "The run failed and its pane, started in ~
+                                                      session ~A, remains: ~A"
+                                                 (slot-value program 'name) primary))))
                      (error primary)))))
            (setf settled t)
            (libtmux:close-program program)
@@ -527,7 +528,10 @@ that process's even when it exits at once or another actor respawns the pane."
                  (error condition))
                (error 'libtmux:program-start-failed
                       :program program :cause condition :client client
-                      :message (format nil "Cannot start the program: ~A" condition)))
+                      :message (format nil "Cannot start the program~:[; its pane, started in ~
+                                            session ~A, remains~;~*~]: ~A"
+                                       (eq :closed (libtmux:program-state program))
+                                       (slot-value program 'name) condition)))
              (dispatched-p (condition)
                (let ((outcome (libtmux:error-outcome condition)))
                  (and outcome (not (eq :not-dispatched (libtmux:outcome-status outcome)))))))
@@ -748,7 +752,8 @@ RESULT-EXIT-STATUS, RESULT-SIGNAL."))
   (:documentation "A program's session was created but the program was not started.
 START-PROGRAM tries to remove the new pane before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
-in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
+in PROGRAM-CLEANUP-FAILURES, the message then names the session that remains,
+and CLOSE-PROGRAM can retry it. A refusal before
 anything was created signals its own condition instead of this one, and so
 does a cancellation or deadline whose pane was removed.
 See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
@@ -756,7 +761,8 @@ See also: ERROR-PROGRAM, ERROR-CAUSE, CLOSE-PROGRAM."))
 (define-condition program-cleanup-failed (cleanup-failed)
   ((resource :initarg :resource :reader error-program))
   (:documentation "An owned program's pane could not be removed; retry is safe.
-ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
+ERROR-PROGRAM keeps the owner, which stays open, and the message names the
+session the pane was started in. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 See also: ERROR-PROGRAM, PROGRAM-CLEANUP-FAILURES, CLOSE-PROGRAM."))
 
@@ -885,7 +891,8 @@ this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes its pane, for which the
 client's timeout starts anew, and signals PROGRAM-START-FAILED. A cancellation
 or a deadline then signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once
-the pane is removed, and PROGRAM-START-FAILED only when that removal failed.
+the pane is removed, and PROGRAM-START-FAILED only when that removal failed. Its
+message then names the session.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
 RUN-PROGRAM."
   (check-type client client)

@@ -765,6 +765,39 @@ so a program whose output a test asserts holds on until the test has seen it."
             (is (typep (libtmux:error-cause condition) 'libtmux:decoding-error)))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
+(test (owned-program-start-names-the-session-it-could-not-remove
+       :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-listing-transport)))
+        ;; The client's timeout bounds the removal.
+        (setf (slot-value client 'libtmux::transport) transport
+              (slot-value client 'libtmux::timeout) 2
+              (cut-p transport) (lambda () (changes transport)))
+        (handler-case
+            (progn (libtmux:start-program client '("/bin/sleep" "1000") :timeout 8)
+                   (fail "The start returned"))
+          (libtmux:program-start-failed (condition)
+            (let ((owner (libtmux:error-program condition))
+                  (cause (libtmux:error-cause condition))
+                  (left (remove "fixture" (uiop:split-string
+                                           (string-right-trim
+                                            '(#\Newline)
+                                            (fixture-ok fixture "list-sessions" "-F"
+                                                        "#{session_name}"))
+                                           :separator '(#\Newline))
+                                :test #'equal)))
+              (is (typep cause 'libtmux:deadline-exceeded))
+              (is (typep (libtmux:error-cause cause) 'libtmux:decoding-error))
+              (is (= 1 (length left)))
+              (is (search (first left) (libtmux:error-message condition))
+                  "The condition does not name ~A: ~A" (first left) condition)
+              ;; Once listings can be read again the owner closes.
+              (setf (cut-p transport) (constantly nil))
+              (libtmux:close-program owner :timeout 30)
+              (is (eq :closed (libtmux:program-state owner)))))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
 (test (owned-program-wait-ends-while-every-listing-is-cut
        :suite program-listings-integration)
   (with-tmux-fixture (fixture)

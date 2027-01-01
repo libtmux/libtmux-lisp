@@ -642,8 +642,8 @@ Full program (ASDF loading, entry point):
   `decoding-error` as its cause. The client's other operations signal
   `decoding-error` at once.
 - The removal after a failed start or run has a time limit of its own, the
-  client's timeout. When it fails too, `error-program` gives the owner to close
-  again.
+  client's timeout. When it fails too, the message names the `libtmux-program-`
+  session that remains, and `error-program` gives the owner to close again.
 - A hook of the user's that fails or prints does not fail an owned program:
   the step is done once tmux has run it, although tmux then exits 1. Text that
   an `after-capture-pane` hook prints ends up in `result-output`.

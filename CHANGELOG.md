@@ -65,7 +65,8 @@
     restarts the same command, the second exit can still be taken for the
     program's.
   - A listing that tmux cut short under load is read again until the call's
-    deadline, and no command that changes something is sent twice.
+    deadline, and no command that changes something is sent twice. A start that
+    cannot remove its pane names the session that remains.
   - `terminate-program` signals through a process descriptor. It takes only
     `:signal`, runs from any thread and reaches a program that closed its
     terminal or outlived its pane.

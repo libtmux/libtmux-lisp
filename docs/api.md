@@ -2441,7 +2441,8 @@ this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes its pane, for which the
 client's timeout starts anew, and signals PROGRAM-START-FAILED. A cancellation
 or a deadline then signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once
-the pane is removed, and PROGRAM-START-FAILED only when that removal failed.
+the pane is removed, and PROGRAM-START-FAILED only when that removal failed. Its
+message then names the session.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [terminate-program](#terminate-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
 
@@ -3363,7 +3364,8 @@ Direct supertypes: `standard-object`.
 ### program-cleanup-failed
 
 An owned program's pane could not be removed; retry is safe.
-ERROR-PROGRAM keeps the owner, which stays open. Inspect ERROR-CAUSE or
+ERROR-PROGRAM keeps the owner, which stays open, and the message names the
+session the pane was started in. Inspect ERROR-CAUSE or
 PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [program-cleanup-failures](#program-cleanup-failures-function).
@@ -3459,7 +3461,8 @@ Direct supertypes: `standard-object`.
 A program's session was created but the program was not started.
 START-PROGRAM tries to remove the new pane before signalling. ERROR-CAUSE keeps
 the original failure and ERROR-PROGRAM the owner; a cleanup that also failed is
-in PROGRAM-CLEANUP-FAILURES and CLOSE-PROGRAM can retry it. A refusal before
+in PROGRAM-CLEANUP-FAILURES, the message then names the session that remains,
+and CLOSE-PROGRAM can retry it. A refusal before
 anything was created signals its own condition instead of this one, and so
 does a cancellation or deadline whose pane was removed.
 
