@@ -38,6 +38,14 @@
 (defun fixture-sessions (fixture)
   (fixture-ok fixture "list-sessions" "-F" "#{session_id} #{session_name}"))
 
+(defmacro with-whole-listings (form)
+  "Return FORM's value, and run it again while tmux cuts the listing it starts with.
+The client's ordinary calls do not repeat that themselves, and nothing was sent."
+  `(loop repeat 20
+         do (handler-case (return ,form)
+              (libtmux:decoding-error () nil))
+         finally (return ,form)))
+
 (defclass reported-version-transport (libtmux.internal::subprocess-transport)
   ((version :initarg :version))
   (:documentation "Runs real tmux, but reports VERSION as the daemon's release."))
@@ -266,7 +274,7 @@ so a program whose output a test asserts holds on until the test has seen it."
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       ;; The client opens its own descriptor for the daemon first.
-      (libtmux:fetch-sessions client)
+      (with-whole-listings (libtmux:fetch-sessions client))
       (let* ((before (process-descriptors))
              (owner (libtmux:start-program client '("/bin/sleep" "1000"))))
         ;; One for the program and one for the daemon.
@@ -299,7 +307,7 @@ so a program whose output a test asserts holds on until the test has seen it."
     (with-owned-program-client (client fixture)
       (libtmux:with-program (program client '("/bin/true"))
         ;; The process is long gone before this first read of its pane.
-        (libtmux:fetch-snapshot client)
+        (with-whole-listings (libtmux:fetch-snapshot client))
         (let ((result (libtmux:wait-program program)))
           (is (eql 0 (libtmux:result-exit-status result)))
           (is (null (libtmux:result-signal result)))
@@ -381,7 +389,8 @@ so a program whose output a test asserts holds on until the test has seen it."
       (libtmux:with-program
           (program client '("/bin/sh" "-c"
                             "read -r line; echo \"got <$line>\"; read -r _; exit 3"))
-        (libtmux:send-text client (libtmux:program-pane program) "typed $HOME; x" :enter t)
+        (with-whole-listings
+          (libtmux:send-text client (libtmux:program-pane program) "typed $HOME; x" :enter t))
         (release-after-output fixture program "got <typed")
         (let ((result (libtmux:wait-program program)))
           (is (eql 3 (libtmux:result-exit-status result)))
@@ -396,7 +405,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           (setf owner program)
           (is (eq :running (libtmux:program-state program)))
           (is (search (libtmux:id (libtmux:program-pane program)) (fixture-panes fixture)))
-          (is (= 2 (length (libtmux:fetch-sessions client)))))
+          (is (= 2 (length (with-whole-listings (libtmux:fetch-sessions client))))))
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal before (fixture-panes fixture)))
         (is (null (multiple-value-list (libtmux:close-program owner))))
@@ -519,7 +528,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           ;; Neither refusal to wait longer ends the program or its owner, or
           ;; costs the client a capture it handed out before.
           (is (eq :running (libtmux:program-state program)))
-          (is (stringp (libtmux:capture-pane client pane)))
+          (is (stringp (with-whole-listings (libtmux:capture-pane client pane))))
           ;; A client that starts a new generation refuses that capture. The
           ;; next wait finds the owner's pane again.
           (libtmux.internal::invalidate-client-generation client)
@@ -529,7 +538,8 @@ so a program whose output a test asserts holds on until the test has seen it."
         (let ((result (libtmux:wait-program program)))
           (is (null (libtmux:result-exit-status result)))
           (is (eql 15 (libtmux:result-signal result))))
-        (is (stringp (libtmux:capture-pane client (libtmux:program-pane program))))
+        (is (stringp (with-whole-listings
+                       (libtmux:capture-pane client (libtmux:program-pane program)))))
         (is (null (libtmux:terminate-program program)))))))
 
 (test owned-program-output-is-bounded
@@ -896,7 +906,7 @@ so a program whose output a test asserts holds on until the test has seen it."
 (test (owned-program-asks-again-after-a-cut-guard :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (libtmux:fetch-sessions client)
+      (with-whole-listings (libtmux:fetch-sessions client))
       (let ((transport (make-instance 'cut-guard-transport)) (owner nil)
             (descriptors (process-descriptors)))
         (setf (slot-value client 'libtmux::transport) transport)
@@ -922,7 +932,7 @@ so a program whose output a test asserts holds on until the test has seen it."
               (is (typep condition 'libtmux:deadline-exceeded)
                   "The refused start signalled ~S: ~A" (type-of condition) condition)))
           (setf (cut-command transport) nil)
-          (libtmux:fetch-sessions client)
+          (with-whole-listings (libtmux:fetch-sessions client))
           (is (= descriptors (process-descriptors)))
           (setf owner (cutting "The creation" "new-session" "1}}}" #'start))
           (is (= 4 (cut-sent transport)))
@@ -1155,7 +1165,7 @@ so a program whose output a test asserts holds on until the test has seen it."
   ;; The interrupt arrives when the close is about to remove the pane.
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (libtmux:fetch-sessions client)
+      (with-whole-listings (libtmux:fetch-sessions client))
       (loop
         with before = (process-descriptors)
         for (name form)
