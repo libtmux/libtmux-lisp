@@ -5,7 +5,7 @@
 The owner's mark follows as one more argument, which the shell ignores.")
 
 (defparameter *program-status-format*
-  "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}")
+  "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pipe}")
 
 (defparameter *program-start-record* "@libtmux-program-start"
   "The pane option in which a start records the command and process it created.")
@@ -132,23 +132,25 @@ Repeating the step does no harm."))
   (:documentation "The pane a start created no longer exists on its daemon."))
 
 (defun parse-program-status (fields)
-  "Decode the FIELDS of *PROGRAM-STATUS-FORMAT* and an owned flag as four values.
-The signal is its number. Tmux prints a name instead where the platform lists
-signal names, and that name is looked up here."
-  (unless (and (= 4 (length fields))
+  "Decode the FIELDS of *PROGRAM-STATUS-FORMAT* and an owned flag as six values.
+They are the dead flag, the exit status, the signal, whether a pipe is open, both
+parts of the exit as tmux printed them, and the owned flag. The signal is its
+number. Tmux prints a name instead where the platform lists signal names, and
+that name is looked up here."
+  (unless (and (= 5 (length fields))
                (every (lambda (field) (member field '("0" "1") :test #'string=))
-                      (list (first fields) (fourth fields))))
+                      (list (first fields) (fourth fields) (fifth fields))))
     (error 'program-reply-cut :message "Tmux did not print the program's pane status"))
   (flet ((digits (field)
            (and (plusp (length field)) (every #'digit-char-p field) (parse-integer field))))
-    (destructuring-bind (dead status signal owned) fields
+    (destructuring-bind (dead status signal piped owned) fields
       (values (string= dead "1") (digits status)
               (and (plusp (length signal))
                    (or (digits signal) (signal-number signal)
                        (error 'libtmux:decoding-error
                               :message (format nil "Tmux reported the unknown signal ~A"
                                                signal))))
-              (string= owned "1")))))
+              (string= piped "1") (format nil "~A|~A" status signal) (string= owned "1")))))
 
 (defun program-limits (program timeout output-limit)
   (let* ((client (slot-value program 'client))
@@ -328,8 +330,9 @@ a pane also prints the ID of the process it last started. From 3.8 it prints
 none once its terminal is closed, whoever ran there; a respawn then shows by the
 mark it left, and from 3.8a a pane emptied by respawn-pane -E names no terminal.
 Tmux records an exit on the pane as it collects the process, so the pane has one
-exactly when REAPED says the process has gone."
-  (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked)))
+exactly when REAPED says the process has gone, and keeps the one that was read."
+  (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked))
+        (ended (third (slot-value program 'exit))))
     (format-conjunction
      (append
       (when marked (list (format nil "#{==:#{~A},}" *program-respawn-mark*)))
@@ -340,8 +343,10 @@ exactly when REAPED says the process has gone."
                 (if marked
                     (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
                     (format-equal "pane_pid" pid))
-                (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
-                        reaped)))))))
+                (if ended
+                    (format nil "#{==:#{pane_dead_status}|#{pane_dead_signal},~A}" ended)
+                    (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
+                            reaped))))))))
 
 (defun call-with-owned-pane (program function)
   "Call FUNCTION with a format that tells whether the pane is PROGRAM's own.
@@ -404,7 +409,7 @@ Signals PROGRAM-PANE-GONE or PROGRAM-REPLACED when there is no such pane."
                         (read-program-fields
                          program limits
                          (format nil "~A|#{?~A,1,0}" *program-status-format* owned))))))
-             (and (fourth row) row))))
+             (and (sixth row) row))))
     (values-list
      (call-with-program-daemon
       program (lambda () (call-with-owned-pane program #'read-row))))))
@@ -821,55 +826,87 @@ deadline keeps its own type."
                               (libtmux:cancelled-p token)))))
           (if registered (retire-token token wake) (close-descriptor wake))))))
 
-(defun await-program-exit (program token deadline output-limit)
-  "Read the retained pane until tmux reports how its process ended.
-Return the exit status, the signal and whether output may still be missing.
-Tmux can close the terminal before it reaps the process, so a dead pane without
-a status or signal is not finished. A status or signal is final even in a pane
-that is not dead. Output was then left to read, which tmux has done by a second
-look, or a child holds the terminal, which can last as long as the child does.
-Waits between reads grow to one second. DEADLINE and TOKEN end the wait between
-reads; see PROGRAM-READ-DEADLINE."
-  (let ((client (slot-value program 'client)))
-    (labels ((cancelled ()
-               (error 'libtmux:command-cancelled :client client
-                      :message "The wait for the program was cancelled"))
-             (read-status ()
-               (program-status program (step-limits nil (program-read-deadline program)
-                                                    output-limit)))
-             (finished-p (pause)
-               (when (funcall pause 1/20) (cancelled))
-               ;; The exit is known by now, whatever becomes of this read.
-               (handler-case (values (read-status)) (libtmux:libtmux-error () nil))))
-      (call-with-pause
-       token
-       (lambda (pause)
-         (loop for interval = 1/50 then (min 1 (* 2 interval))
-               do (when (and token (libtmux:cancelled-p token)) (cancelled))
-                  (multiple-value-bind (dead status signal)
-                      (call-repeating-steps client pause deadline #'read-status)
-                    (when (or status signal)
-                      (return (values status signal (not (or dead (finished-p pause)))))))
-                  (let ((remaining (- deadline (monotonic-seconds))))
-                    (unless (plusp remaining)
-                      (error 'libtmux:deadline-exceeded :client client
-                             :message "The program had not exited by the wait deadline"))
-                    (when (funcall pause (min interval remaining)) (cancelled)))))))))
+(defun signal-wait-cancelled (program)
+  (error 'libtmux:command-cancelled :client (slot-value program 'client)
+                                    :message "The wait for the program was cancelled"))
 
-(defun capture-program-output (program token deadline history-lines output-limit)
-  (flet ((capture ()
-           (libtmux:outcome-stdout
-            (perform-on-program-pane
-             program (step-limits nil (program-read-deadline program) output-limit)
-             (list "capture-pane" "-p" "-J" "-t" (slot-value program 'id)
-                   "-S" (integer-argument (- history-lines) -2147483647 0 "First line"))))))
-    (call-with-program-daemon
-     program
-     (lambda ()
-       (call-with-pause
-        token
-        (lambda (pause)
-          (call-repeating-steps (slot-value program 'client) pause deadline #'capture)))))))
+(defun await-program-exit (program pause deadline output-limit)
+  "Read the retained pane until tmux reports how its process ended.
+Return that as the exit status, the signal and the text tmux printed for both,
+whether tmux has finished with the terminal, and whether a pipe is open. Tmux can
+close the terminal before it reaps the process, so a dead pane without a status
+or signal is not finished. A status or signal is final even in a pane that is not
+dead. Waits between reads grow to one second. DEADLINE and PAUSE's token end the
+wait between reads; see PROGRAM-READ-DEADLINE."
+  (let ((client (slot-value program 'client)))
+    (loop for interval = 1/50 then (min 1 (* 2 interval))
+          do (multiple-value-bind (dead status signal piped ended)
+                 (call-repeating-steps
+                  client pause deadline
+                  (lambda ()
+                    (program-status program (step-limits nil (program-read-deadline program)
+                                                         output-limit))))
+               (when (or status signal)
+                 (return (values (list status signal ended) dead piped))))
+             (let ((remaining (- deadline (monotonic-seconds))))
+               (unless (plusp remaining)
+                 (error 'libtmux:deadline-exceeded
+                        :client client
+                        :message "The program had not exited by the wait deadline"))
+               (when (funcall pause (min interval remaining))
+                 (signal-wait-cancelled program))))))
+
+(defun await-terminal-end (program pause deadline output-limit piped)
+  "Return true once tmux has finished with the terminal of PROGRAM, which has exited.
+One look finds out whether output was merely left to read, which tmux has done by
+then. Otherwise a child of the program holds the terminal, which can last as long
+as the child does. But while a pipe of a user's is open, as PIPED says at first,
+tmux can still have output for it, and removing the pane would cut that off. Then
+this looks again until DEADLINE is near. No look costs the exit, which is known."
+  (let ((reserve (min 1 (/ (max 0 (- deadline (monotonic-seconds))) 4))))
+    (loop for interval = 1/20 then (min 1 (* 2 interval))
+          do (when (funcall pause interval) (signal-wait-cancelled program))
+             (multiple-value-bind (dead status signal still-piped)
+                 (handler-case
+                     (program-status program (step-limits nil (program-read-deadline program)
+                                                          output-limit))
+                   (libtmux:libtmux-error (condition)
+                     (if (step-repeatable-p condition)
+                         (values nil nil nil t)
+                         (return nil))))
+               (declare (ignore status signal))
+               (when dead (return t))
+               (unless (or piped still-piped) (return nil))
+               (setf piped still-piped))
+             (unless (< interval (- deadline reserve (monotonic-seconds))) (return nil)))))
+
+(defun capture-program-output (program pause deadline history-lines output-limit)
+  "Return the screen and HISTORY-LINES lines above it, and whether there are more.
+Tmux tells that and prints the lines in one command list, so they fit together."
+  (let ((id (slot-value program 'id)) (client (slot-value program 'client))
+        (first (integer-argument (- history-lines) -2147483647 0 "First line"))
+        (more (format nil "#{e|>|:#{history_size},~D}" history-lines)))
+    (labels ((choose (condition answer &optional otherwise)
+               (append (list "if-shell" "-F" "-t" id condition
+                             (tmux-command-text
+                              (receipt-command (program-reply-format program answer))))
+                       (when otherwise (list (tmux-command-text otherwise)))))
+             (capture ()
+               (let ((outcome
+                       (perform-on-program-pane
+                        program (step-limits nil (program-read-deadline program) output-limit)
+                        (choose (format nil "#{?~A,,1}" more) "0"
+                                (choose (format nil "#{?~A,1,}" more) "1"))
+                        (list (list "capture-pane" "-p" "-J" "-t" id "-S" first)))))
+                 (multiple-value-bind (fields end) (first-program-row program outcome)
+                   (unless fields
+                     (error 'program-reply-cut
+                            :client client :outcome outcome
+                            :message "Tmux did not say how long the pane's history is"))
+                   (values (subseq (slot-value outcome 'libtmux::stdout) end)
+                           (equal fields '("1")))))))
+      (call-with-program-daemon
+       program (lambda () (call-repeating-steps client pause deadline #'capture))))))
 
 (defun observe-program-pane (program timeout)
   "Return PROGRAM's pane in a capture its client still accepts, from a new one if needed."
@@ -904,9 +941,11 @@ reads; see PROGRAM-READ-DEADLINE."
                                  (call-repeating-steps client pause deadline #'observe)))))))
                 (setf (slot-value program 'pane) found))))))))
 
-(defun read-program-result (program token deadline exit history-lines output-limit)
-  "Capture the output of a program that ended with EXIT, AWAIT-PROGRAM-EXIT's values.
-A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
+(defun read-program-result (program pause deadline exit finished history-lines output-limit)
+  "Capture the output of a program that ended with EXIT, AWAIT-PROGRAM-EXIT's first value.
+FINISHED says whether tmux was done with its terminal. However little time is
+left, tmux gets two seconds for a reply it cuts. A failure that leaves no output
+to read keeps EXIT in its ERROR-RESULT."
   (flet ((result (output partial)
            (make-instance 'libtmux:program-result
                           :exit-status (first exit) :signal (second exit)
@@ -916,16 +955,22 @@ A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
                          :result (result (make-array 0 :element-type '(unsigned-byte 8)) t)
                          :client (slot-value program 'client)
                          :outcome (libtmux:error-outcome condition) :message message)))
-      (handler-case (result (capture-program-output
-                             program token deadline history-lines output-limit)
-                            (third exit))
+      (handler-case
+          (multiple-value-bind (output more)
+              (capture-program-output program pause (max deadline (+ 2 (monotonic-seconds)))
+                                      history-lines output-limit)
+            (result output (or more (not finished))))
         (libtmux:output-limit-exceeded (condition)
           (fail 'libtmux:program-output-limit-exceeded condition
                 (format nil "The program exited, but its output exceeds ~D bytes"
                         output-limit)))
         ((or libtmux:stale-target libtmux:program-replaced) (condition)
           (fail 'libtmux:program-output-unavailable condition
-                (format nil "The program exited, but its output is gone: ~A" condition)))))))
+                (format nil "The program exited, but its output is gone: ~A" condition)))
+        (libtmux:deadline-exceeded (condition)
+          (fail 'libtmux:program-output-unavailable condition
+                (format nil "The program exited, but tmux did not give its output in time: ~A"
+                        condition)))))))
 
 (defun await-owned-program (program token timeout history-lines output-limit)
   (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
@@ -941,23 +986,31 @@ A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
           ((eq state :closed)
            (invalid-argument "The program is closed and retained no result"))
           (t
-           ;; Once read, the exit stays known, whatever becomes of the pane.
-           (unless exit
-             (setf exit (multiple-value-list
-                         (await-program-exit program token deadline output-limit)))
-             (call-with-program-lock
-              program
-              (lambda ()
-                (setf (slot-value program 'exit) exit)
-                (when (eq :running (slot-value program 'state))
-                  (setf (slot-value program 'state) :exited)))))
-           (let ((result (read-program-result program token deadline exit history-lines
-                                              output-limit)))
-             (call-with-program-lock
-              program
-              (lambda ()
-                (or (slot-value program 'result)
-                    (setf (slot-value program 'result) result)))))))))))
+           (call-with-pause
+            token
+            (lambda (pause)
+              (when (and token (libtmux:cancelled-p token)) (signal-wait-cancelled program))
+              (let ((finished nil) (piped nil))
+                ;; Once read, the exit stays known, whatever becomes of the pane.
+                (unless exit
+                  (multiple-value-setq (exit finished piped)
+                    (await-program-exit program pause deadline output-limit))
+                  (call-with-program-lock
+                   program
+                   (lambda ()
+                     (setf (slot-value program 'exit) exit)
+                     (when (eq :running (slot-value program 'state))
+                       (setf (slot-value program 'state) :exited)))))
+                (unless finished
+                  (setf finished (await-terminal-end program pause deadline output-limit
+                                                     piped)))
+                (let ((result (read-program-result program pause deadline exit finished
+                                                   history-lines output-limit)))
+                  (call-with-program-lock
+                   program
+                   (lambda ()
+                     (or (slot-value program 'result)
+                         (setf (slot-value program 'result) result))))))))))))))
 
 (defun terminate-owned-program (program signal)
   (let ((number (case signal

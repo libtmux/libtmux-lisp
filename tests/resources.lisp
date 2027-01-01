@@ -332,20 +332,20 @@
                                 :stdout (libtmux.internal::encode-utf8
                                          (format nil "~{~A~%~}" lines))))))))
            (row (fields) (format nil "~A|~A" mark fields)))
-      (is (equal '(nil nil nil) (decode (row "0|||1|"))))
-      (is (equal '(t 7 nil) (decode (row "1|7||0|"))))
-      (is (equal '(t nil 15) (decode (row "1||15|1|"))))
+      (is (equal '(nil nil nil nil "|") (decode (row "0|||0|1|"))))
+      (is (equal '(t 7 nil nil "7|") (decode (row "1|7||0|0|"))))
+      (is (equal '(t nil 15 t "|15") (decode (row "1||15|1|1|"))))
       ;; Tmux prints a name where the platform lists signal names; the result
       ;; is the number either way.
-      (is (equal '(t nil 15) (decode (row "1||TERM|1|"))))
-      (is (equal '(t nil 9) (decode (row "1||kill|1|"))))
-      (signals libtmux:decoding-error (decode (row "1||NOSUCH|1|")))
+      (is (equal '(t nil 15 nil "|TERM") (decode (row "1||TERM|0|1|"))))
+      (is (equal '(t nil 9 nil "|kill") (decode (row "1||kill|0|1|"))))
+      (signals libtmux:decoding-error (decode (row "1||NOSUCH|0|1|")))
       ;; The terminal can close before tmux has the status.
-      (is (equal '(t nil nil) (decode (row "1|||1|"))))
+      (is (equal '(t nil nil nil "|") (decode (row "1|||0|1|"))))
       ;; A user's hook can print around the row, and repeat the mark after it.
-      (is (equal '(t 7 nil)
-                 (decode "0|||1|" "owner|0|||1|" (row "1|7||1|") (row "0|||1|") "noise")))
+      (is (equal '(t 7 nil nil "7|")
+                 (decode "0|||0|1|" "owner|0|||0|1|" (row "1|7||0|1|") (row "0|||0|1|") "noise")))
       ;; Tmux can cut a row off and still succeed, also right after the mark
       ;; or before it. What a hook printed for another pane is no answer then.
-      (dolist (cut (list (row "1|7||1") (row "1|7|") (row "1") (row "") ""))
-        (signals libtmux:decoding-error (decode cut (row "0|||1|")))))))
+      (dolist (cut (list (row "1|7||0|1") (row "1|7|") (row "1") (row "") ""))
+        (signals libtmux:decoding-error (decode cut (row "0|||0|1|")))))))

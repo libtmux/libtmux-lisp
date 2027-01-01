@@ -2,7 +2,7 @@
 
 (in-suite program-hooks-integration)
 
-;;; What a user's hooks do beside an owned program.
+;;; What a user's hooks, and a pipe of a user's, do beside an owned program.
 
 (defun fixture-file (fixture name)
   (concatenate 'string (namestring (fixture-directory fixture)) name))
@@ -142,3 +142,33 @@ Before tmux 3.8 its server exits at that moment if the client that waited is gon
              (is (equal processes (fixture-processes fixture))
                  "~A: the user's pane changed" label)
              (is (equal (format nil "$0 fixture~%") (fixture-sessions fixture))))))))
+
+(test owned-program-wait-lets-a-pipe-finish
+  ;; The pipe's command starts to read late. Until then most of the output is
+  ;; still in tmux, and removing the pane would cut it from the user's log.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((log (fixture-file fixture "log")))
+        (flet ((wait-beside-pipe (command timeout)
+                 (libtmux:with-program
+                     (owner client '("/bin/sh" "-c" "read -r _; seq 1 20000; exit 7"))
+                   (let ((pane (libtmux:id (libtmux:program-pane owner))))
+                     (fixture-ok fixture "pipe-pane" "-t" pane command)
+                     (fixture-ok fixture "send-keys" "-t" pane "Enter")
+                     (handler-case (libtmux:wait-program owner :timeout timeout)
+                       (libtmux:libtmux-error (condition)
+                         (fail "~A: ~S: ~A" command (type-of condition) condition)
+                         nil))))))
+          (let ((result (wait-beside-pipe
+                         (format nil "sleep 2; cat >~A; touch ~:*~A.ended" log) 30)))
+            (when result
+              (is (eql 7 (libtmux:result-exit-status result)))
+              (is (not (libtmux:result-output-partial-p result))))
+            (is (await-file (concatenate 'string log ".ended")))
+            (is (uiop:string-suffix-p (remove #\Return (uiop:read-file-string log))
+                                      (format nil "~%19999~%20000~%"))))
+          ;; One that never reads does not cost the exit.
+          (let ((result (wait-beside-pipe "exec sleep 20" 4)))
+            (when result
+              (is (eql 7 (libtmux:result-exit-status result)))
+              (is (libtmux:result-output-partial-p result)))))))))

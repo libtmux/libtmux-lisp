@@ -348,9 +348,9 @@ so a program whose output a test asserts holds on until the test has seen it."
         (flet ((partial-p (looks)
                  (setf (edit transport)
                        (lambda (step text)
-                         (let ((at (search "|1|7||1|" text)))
+                         (let ((at (search "|1|7||0|1|" text)))
                            (if (and at (string= step "display-message") (<= 0 (decf looks)))
-                               (replace text "|0|7||1|" :start1 at)
+                               (replace text "|0|7||0|1|" :start1 at)
                                text))))
                  (let ((result (libtmux:run-program client '("/bin/sh" "-c" "exit 7"))))
                    (is (eql 7 (libtmux:result-exit-status result)))
@@ -677,6 +677,36 @@ so a program whose output a test asserts holds on until the test has seen it."
                (libtmux.internal::poll-owned (list (list :process process :input)) 10))
              (check-pane-is-refused fixture owner label))))))
 
+(test (owned-program-output-belongs-to-the-exit :suite program-actors-integration)
+  ;; The same command runs again, from a hook, between the read of the exit and the
+  ;; read of the output. Only its other exit status gives it away on tmux 3.8.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let* ((started (format nil "~Astarted" (namestring (fixture-directory fixture))))
+             (owner (libtmux:start-program
+                     client (list "/bin/sh" "-c" "mkdir \"$0\" && exit 7; echo second; exit 3"
+                                  started)))
+             (pane (libtmux:id (libtmux:program-pane owner))))
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance
+               'before-command-transport :text "capture-pane"
+               :action (lambda ()
+                         (respawn-from-a-hook fixture pane)
+                         (loop repeat 200
+                               until (string= (format nil "1|3~%")
+                                              (fixture-ok fixture "display-message" "-p" "-t" pane
+                                                          "#{pane_dead}|#{pane_dead_status}"))
+                               do (sleep 1/20)))))
+        (handler-case (let ((result (libtmux:wait-program owner)))
+                        (fail "The wait returned ~S with ~S" (libtmux:result-exit-status result)
+                              (string-trim '(#\Newline) (libtmux:result-output result))))
+          (libtmux:program-output-unavailable (condition)
+            (is (eql 7 (libtmux:result-exit-status (libtmux:error-result condition))))
+            (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
+        (signals libtmux:program-cleanup-failed (libtmux:close-program owner))
+        (fixture-ok fixture "kill-pane" "-t" pane)
+        (libtmux:close-program owner)))))
+
 (test (owned-program-refuses-an-emptied-pane :suite program-actors-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -966,6 +996,33 @@ so a program whose output a test asserts holds on until the test has seen it."
               (if (eq transport rows) "row" "check")))
         (is (< 2 cuts))
         (is (= 0 (cut-remaining checks)))))))
+
+(test (owned-program-exit-comes-back-however-little-time-is-left
+       :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'edited-reply-transport)) (cuts 1))
+        (setf (slot-value client 'libtmux::transport) transport)
+        (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
+          (loop until (libtmux.internal::program-reaped-p owner) do (sleep 1/20))
+          (setf (edit transport)
+                (lambda (step text)
+                  (if (and (string= step "capture-pane") (<= 0 (decf cuts)))
+                      (cut-row step text)
+                      text)))
+          (setf cuts most-positive-fixnum)
+          ;; No reply at all to the read of the output is a failure that has the exit.
+          (handler-case (progn (libtmux:wait-program owner :timeout 0)
+                               (fail "The wait returned a result"))
+            (libtmux:libtmux-error (condition)
+              (is (typep condition 'libtmux:program-output-unavailable)
+                  "The wait signalled ~S" (type-of condition))
+              (when (typep condition 'libtmux:program-output-unavailable)
+                (is (eql 7 (libtmux:result-exit-status (libtmux:error-result condition))))
+                (is (typep (libtmux:error-cause condition) 'libtmux:deadline-exceeded)))))
+          (setf cuts 1)
+          (is (eql 7 (libtmux:result-exit-status
+                      (libtmux:wait-program owner :timeout 0)))))))))
 
 (test (owned-program-asks-again-after-a-cut-guard :suite program-listings-integration)
   (with-tmux-fixture (fixture)
@@ -1389,6 +1446,20 @@ so a program whose output a test asserts holds on until the test has seen it."
         (is (not created))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
 
+(test owned-program-output-is-partial-when-the-wait-left-lines-out
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (flet ((output (history-lines)
+               (libtmux:with-program
+                   (program client '("/bin/sh" "-c" "seq 1 60; echo end; read -r _") :height 10)
+                 (release-after-output fixture program "end")
+                 (let ((result (libtmux:wait-program program :history-lines history-lines)))
+                   (list (not (null (search (format nil "1~%2~%3~%") (libtmux:result-output result))))
+                         (libtmux:result-output-partial-p result))))))
+        (is (equal '(t nil) (output 2000)))
+        (is (equal '(nil t) (output 5)))
+        (is (equal '(nil t) (output 0)))))))
+
 (test owned-program-output-over-the-limit-keeps-the-exit-status
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -1407,7 +1478,8 @@ so a program whose output a test asserts holds on until the test has seen it."
           (let ((result (libtmux:error-result condition)))
             (is (eql 7 (libtmux:result-exit-status result)))
             (is (null (libtmux:result-signal result)))
-            (is (equalp #() (libtmux:result-output-bytes result))))
+            (is (equalp #() (libtmux:result-output-bytes result)))
+            (is (libtmux:result-output-partial-p result)))
           (is (eq :closed (libtmux:program-state (libtmux:error-program condition))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
