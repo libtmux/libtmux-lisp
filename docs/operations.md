@@ -551,7 +551,9 @@ Full program (ASDF loading, entry point):
   `:environment` adds names or replaces their values and cannot remove one.
   tmux overrides a few, such as `SHELL` and `TMUX_PANE`. Each pair is a
   `-e NAME=VALUE` argument of a short-lived `tmux` process, which other local
-  users can read in the process list.
+  users can read in the process list. tmux also writes them, with the program's
+  arguments, to its message log, which `show-messages` prints to any client of
+  the daemon after the program has ended.
 - `PATH` is the exception: tmux gives the program the `PATH`
   [of the client that asks for it](https://github.com/tmux/tmux/blob/3.8/spawn.c#L413-L424),
   not the daemon's. That is the `PATH` in `:environment`, or else the Lisp
@@ -695,6 +697,9 @@ Full program (ASDF loading, entry point):
   call ended, and a client that somebody else kills. The client's other
   operations, such as `kill-pane`, `fetch-snapshot` and the first
   `program-pane`, still stop their `tmux` client at their deadline.
+- The program's session has no client. A daemon whose `destroy-unattached` is
+  on for every session ends it before the program starts, and the start signals
+  `program-start-failed`.
 - A pane or window that a hook opens in the program's session, such as
   `split-window` in `after-new-session`, is another actor's. It stays after
   the close and keeps the session.
