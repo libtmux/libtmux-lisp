@@ -298,6 +298,6 @@
                (:file "tests/workspace-public-integration"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
-             (dolist (suite '(:transport-integration :integration :control-integration :program-integration :program-actors-integration :configuration-integration :workspace-integration :workspace-inspection-integration :workspace-writer-integration :workspace-apply-integration :workspace-publication-integration :workspace-apply-race-integration :workspace-public-integration))
+             (dolist (suite '(:transport-integration :integration :control-integration :program-integration :program-actors-integration :program-listings-integration :configuration-integration :workspace-integration :workspace-inspection-integration :workspace-writer-integration :workspace-apply-integration :workspace-publication-integration :workspace-apply-race-integration :workspace-public-integration))
                (unless (uiop:symbol-call :libtmux.tests :run-suite suite)
                  (error "libtmux ~A tests failed" suite)))))

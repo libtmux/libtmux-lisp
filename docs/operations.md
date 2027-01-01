@@ -635,12 +635,15 @@ Full program (ASDF loading, entry point):
   pane; `close-program` then removes the pane.
 - From tmux 3.7 the server
   [cuts a reply short after 100 milliseconds](https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125),
-  which a machine under heavy load reaches often. The client reads the server
-  before each step, and a cut reply signals `decoding-error`, which is not
-  retried. A start can then fail before or after its session exists, a wait
-  can be called again, and a close signals `program-cleanup-failed` with the
-  owner still open. `run-program` can signal that after the program has ended;
-  pass the condition's `error-program` to `close-program`.
+  which a machine under heavy load reaches often. The client lists the server
+  before each step. An owned program reads a listing that does not decode again
+  until the call's `:timeout`, and sends no command that changes something
+  twice. After that the call signals `deadline-exceeded` with the
+  `decoding-error` as its cause. The client's other operations signal
+  `decoding-error` at once.
+- The removal after a failed start or run has a time limit of its own, the
+  client's timeout. When it fails too, `error-program` gives the owner to close
+  again.
 - A hook of the user's that fails or prints does not fail an owned program:
   the step is done once tmux has run it, although tmux then exits 1. Text that
   an `after-capture-pane` hook prints ends up in `result-output`.

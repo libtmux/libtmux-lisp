@@ -99,6 +99,33 @@
                                argv))
       (funcall (shiftf action nil)))))
 
+(defclass cut-listing-transport (libtmux.internal::subprocess-transport)
+  ((cut-p :initform (constantly nil) :accessor cut-p)
+   (changes :initform nil :accessor changes))
+  (:documentation "Runs real tmux and cuts a listing's reply short when CUT-P returns true for it.
+The row ends early, its newline stays and the exit status is 0, as when tmux
+reaches its limit. CHANGES names each command sent that changes something."))
+
+(defmethod libtmux.internal::execute-command :around
+    ((transport cut-listing-transport) argv &key &allow-other-keys)
+  (let ((outcome (call-next-method)) (guarded (find "if-shell" argv :test #'equal)))
+    (cond
+      (guarded
+       (let ((change (find-if (lambda (name)
+                                (find-if (lambda (argument) (search name argument)) argv))
+                              '("new-session" "respawn-pane" "kill-pane" "set-option"))))
+         (when change (push change (changes transport)))))
+      ((and (find "list-sessions" argv :test #'equal) (funcall (cut-p transport)))
+       (let ((bytes (slot-value outcome 'libtmux::stdout)))
+         (setf (slot-value outcome 'libtmux::stdout)
+               (concatenate '(vector (unsigned-byte 8))
+                            (subseq bytes 0 (floor (length bytes) 2)) '(10))))))
+    outcome))
+
+(defun cut-first (count)
+  "Return a CUT-P that cuts the next COUNT listings."
+  (lambda () (and (plusp count) (decf count) t)))
+
 (defun release-after-output (client program text)
   "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
 The end of the output can be missing when a program exits right after writing,
@@ -685,6 +712,81 @@ so a program whose output a test asserts holds on until the test has seen it."
         (libtmux:close-program owner)
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test (owned-program-reads-a-cut-listing-again :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-listing-transport)))
+        (setf (slot-value client 'libtmux::transport) transport)
+        (flet ((cutting (step function)
+                 (setf (cut-p transport) (cut-first 3) (changes transport) nil)
+                 (unwind-protect
+                      (handler-case (funcall function)
+                        (libtmux:libtmux-error (condition)
+                          (fail "~A signalled ~S: ~A" step (type-of condition) condition)
+                          nil))
+                   (setf (cut-p transport) (constantly nil)))))
+          (let ((owner (cutting "The start"
+                                (lambda ()
+                                  (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))))
+            ;; Each command that changes something was sent once.
+            (is (equal '("new-session" "set-option" "set-option" "respawn-pane")
+                       (reverse (changes transport))))
+            (unless owner
+              (setf owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
+            (let ((result (cutting "The wait" (lambda () (libtmux:wait-program owner)))))
+              (is (and result (eql 7 (libtmux:result-exit-status result)))))
+            (cutting "The close" (lambda () (libtmux:close-program owner)))
+            (is (equal '("kill-pane") (changes transport)))
+            (is (eq :closed (libtmux:program-state owner)))))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test (owned-program-start-cut-after-its-creation-removes-the-session
+       :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let* ((transport (make-instance 'cut-listing-transport))
+             (end (+ (libtmux.internal::monotonic-seconds) 6)))
+        (setf (slot-value client 'libtmux::transport) transport
+              ;; Every listing after the creation is cut until the start's time
+              ;; is over. The removal has time of its own.
+              (cut-p transport)
+              (lambda ()
+                (and (changes transport)
+                     (< (libtmux.internal::monotonic-seconds) (+ end 1/2)))))
+        (handler-case
+            (progn (libtmux:start-program
+                    client '("/bin/sleep" "1000")
+                    :timeout (- end (libtmux.internal::monotonic-seconds)))
+                   (fail "The start returned"))
+          (libtmux:libtmux-error (condition)
+            (is (typep condition 'libtmux:deadline-exceeded)
+                "The start signalled ~S: ~A" (type-of condition) condition)
+            (is (typep (libtmux:error-cause condition) 'libtmux:decoding-error)))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test (owned-program-wait-ends-while-every-listing-is-cut
+       :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-listing-transport)))
+        (setf (slot-value client 'libtmux::transport) transport)
+        (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
+          (setf (cut-p transport) (constantly t))
+          (handler-case (progn (libtmux:wait-program owner :timeout 1)
+                               (fail "The wait returned"))
+            (libtmux:libtmux-error (condition)
+              (is (typep condition 'libtmux:deadline-exceeded)
+                  "The wait signalled ~S" (type-of condition))
+              (is (typep (libtmux:error-cause condition) 'libtmux:decoding-error))))
+          (let* ((token (libtmux:make-cancellation-token))
+                 (thread (sb-thread:make-thread
+                          (lambda () (sleep 1/2) (libtmux:cancel token)))))
+            (signals libtmux:command-cancelled
+              (libtmux:wait-program owner :cancel-token token :timeout 25))
+            (sb-thread:join-thread thread))
+          (setf (cut-p transport) (constantly nil))
+          (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
 
 (test owned-program-start-cancellation-keeps-its-condition
   (with-tmux-fixture (fixture)

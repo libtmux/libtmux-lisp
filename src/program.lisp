@@ -86,12 +86,15 @@ Lines from a user's hook surround it. One that tmux cut off lacks its last bar."
             return (uiop:split-string (subseq line (length prefix) (1- (length line)))
                                       :separator "|"))))
 
+(define-condition program-reply-cut (libtmux:decoding-error) ()
+  (:documentation "Tmux did not finish a reply that a read of the pane asked for."))
+
 (defun parse-program-status (fields)
   "Decode the FIELDS of *PROGRAM-STATUS-FORMAT* and an owned flag as four values.
 The signal is its number. Tmux prints a name instead where the platform lists
 signal names, and that name is looked up here."
   (unless (and (= 4 (length fields)) (member (fourth fields) '("0" "1") :test #'string=))
-    (error 'libtmux:decoding-error :message "Tmux did not print the program's pane status"))
+    (error 'program-reply-cut :message "Tmux did not print the program's pane status"))
   (flet ((digits (field)
            (and (plusp (length field)) (every #'digit-char-p field) (parse-integer field))))
     (destructuring-bind (dead status signal owned) fields
@@ -114,6 +117,44 @@ signal names, and that name is looked up here."
   (list :cancel-token token :timeout (max 0 (- deadline (monotonic-seconds)))
         :output-limit output-limit))
 
+(defun read-cut-p (condition)
+  "True when CONDITION is a read that did not decode, with no command sent since.
+That is a listing the client takes before a command, or a status reply."
+  (and (typep condition 'libtmux:decoding-error)
+       (or (typep condition 'program-reply-cut) (preflight-failed-p condition))))
+
+(defun preflight-failed-p (condition)
+  (let ((outcome (libtmux:error-outcome condition)))
+    (and outcome (eq :preflight-failed (libtmux:outcome-reason outcome)))))
+
+(defun call-repeating-reads (client pause deadline function)
+  "Call FUNCTION again while a read in it does not decode; return its values.
+From 3.7 tmux stops writing a reply after 100 milliseconds, which a loaded
+machine reaches often. READ-CUT-P is true only when nothing was sent after the
+read, so no command that changes something runs twice. PAUSE is CALL-WITH-PAUSE's.
+At DEADLINE this signals DEADLINE-EXCEEDED with the last such failure as cause."
+  (let ((cut nil))
+    (flet ((give-up (condition)
+             (error 'libtmux:deadline-exceeded
+                    :client client :cause cut :outcome (libtmux:error-outcome condition)
+                    :message (format nil "Tmux's listings could not be read by the deadline: ~A"
+                                     cut))))
+      (loop for interval = 1/50 then (min 1/4 (* 2 interval))
+            do (handler-case (return (funcall function))
+                 (libtmux:decoding-error (condition)
+                   (unless (read-cut-p condition) (error condition))
+                   (setf cut condition))
+                 (libtmux:deadline-exceeded (condition)
+                   (if (and cut (preflight-failed-p condition))
+                       (give-up condition)
+                       (error condition))))
+               (let ((remaining (- deadline (monotonic-seconds))))
+                 (unless (plusp remaining) (give-up cut))
+                 (when (funcall pause (min interval remaining))
+                   (error 'libtmux:command-cancelled
+                          :client client :cause cut :outcome (libtmux:error-outcome cut)
+                          :message "The operation was cancelled")))))))
+
 (defun refresh-program (program options)
   "Capture the owner's pane again; return NIL when it no longer exists.
 Its tmux ID names it in whatever window and session it is now. Until the start
@@ -122,7 +163,11 @@ Only the daemon that created the pane can say that it is gone: a client that
 now reaches another one signals STALE-TARGET."
   (let* ((client (slot-value program 'client))
          (known (slot-value program 'pane))
-         (panes (apply #'libtmux:fetch-panes client options)))
+         (start (monotonic-seconds))
+         (panes (handler-case (apply #'libtmux:fetch-panes client options)
+                  ;; Like the listing before a command: nothing was sent yet.
+                  ((or libtmux:decoding-error libtmux:deadline-exceeded) (condition)
+                    (preflight-failure client '("list-panes") start condition)))))
     (unless (eql (slot-value program 'daemon-pid)
                  (server-witness-pid (slot-value client 'libtmux::witness)))
       (error 'libtmux:stale-target :client client :target known
@@ -336,13 +381,20 @@ Waits up to SECONDS for that exit."
                         (lambda ()
                           (apply #'libtmux:kill-pane client
                                  (slot-value program 'pane) options)))))
-                (when (or (slot-value program 'pane) (refresh-program program (options)))
-                  (handler-case (remove-pane (options))
-                    ;; A refused capture says nothing about the pane. Only a
-                    ;; fresh capture without it shows that it is gone.
-                    (libtmux:stale-target ()
-                      (when (refresh-program program (options))
-                        (remove-pane (options))))))))
+                (call-with-pause
+                 nil
+                 (lambda (pause)
+                   (call-repeating-reads
+                    client pause deadline
+                    (lambda ()
+                      (when (or (slot-value program 'pane)
+                                (refresh-program program (options)))
+                        (handler-case (remove-pane (options))
+                          ;; A refused capture says nothing about the pane. Only
+                          ;; a fresh capture without it shows that it is gone.
+                          (libtmux:stale-target ()
+                            (when (refresh-program program (options))
+                              (remove-pane (options))))))))))))
           (error (condition)
             ;; A daemon that exited meanwhile left nothing to remove.
             (unless (program-daemon-gone-p program)
@@ -454,6 +506,17 @@ that process's even when it exits at once or another actor respawns the pane."
          (deadline (+ (monotonic-seconds) timeout))
          (daemon nil))
     (labels ((limits () (program-options cancel-token deadline output-limit))
+             (repeating (function)
+               (call-with-pause
+                cancel-token
+                (lambda (pause) (call-repeating-reads client pause deadline function))))
+             (in-pane (function)
+               ;; A read that was cut can cost the client its captures, so the
+               ;; pane may have to be captured again before the next step.
+               (repeating
+                (lambda ()
+                  (call-with-current-program
+                   program cancel-token deadline output-limit function))))
              (fail (condition)
                (handler-case (libtmux:close-program program) (error () nil))
                ;; With the pane removed there is no owner to hand over, so
@@ -492,8 +555,10 @@ that process's even when it exits at once or another actor respawns the pane."
                                           (slot-value program 'daemon-pid) daemon
                                           (slot-value program 'daemon)
                                           (witness-descriptor witness)))))
-                           (apply #'perform-command client nil creation
-                                  :observe (observe-created :pane) (limits)))
+                           (repeating
+                            (lambda ()
+                              (apply #'perform-command client nil creation
+                                     :observe (observe-created :pane) (limits)))))
                        (libtmux:libtmux-error (condition)
                          (setf settled t)
                          ;; A refusal before dispatch created nothing to own.
@@ -502,7 +567,8 @@ that process's even when it exits at once or another actor respawns the pane."
                (handler-case
                    (let ((pane (or (setf (slot-value program 'pane)
                                          (libtmux:outcome-value outcome))
-                                   (and (refresh-program program (limits))
+                                   (and (repeating
+                                         (lambda () (refresh-program program (limits))))
                                         (slot-value program 'pane)))))
                      (unless pane
                        (error 'libtmux:stale-target :client client :outcome outcome
@@ -510,10 +576,16 @@ that process's even when it exits at once or another actor respawns the pane."
                      ;; Retention precedes the program, so no exit can be missed;
                      ;; an empty format keeps tmux's notice out of the output.
                      (dolist (option '(("remain-on-exit" "on") ("remain-on-exit-format" "")))
-                       (apply #'perform-command client (list pane)
-                              (list* "set-option" "-p" "-t" (physical-target pane :pane) option)
-                              (limits)))
-                     (let ((pid (spawn-program program argv cwd environment (limits))))
+                       (in-pane
+                        (lambda (options)
+                          (let ((pane (slot-value program 'pane)))
+                            (apply #'perform-command client (list pane)
+                                   (list* "set-option" "-p" "-t" (physical-target pane :pane)
+                                          option)
+                                   options)))))
+                     (let ((pid (in-pane
+                                 (lambda (options)
+                                   (spawn-program program argv cwd environment options)))))
                        (setf (slot-value program 'pid) pid
                              (slot-value program 'process)
                              (program-process-descriptor pid daemon)))
@@ -558,8 +630,11 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
          (loop for interval = 1/50 then (min 1 (* 2 interval))
                do (when (and token (libtmux:cancelled-p token)) (cancelled))
                   (multiple-value-bind (dead status signal)
-                      (program-status program nil (program-read-deadline program)
-                                      output-limit)
+                      (call-repeating-reads
+                       client pause deadline
+                       (lambda ()
+                         (program-status program nil (program-read-deadline program)
+                                         output-limit)))
                     (when (and dead (or status signal))
                       (return (values status signal))))
                   (let ((remaining (- deadline (monotonic-seconds))))
@@ -568,21 +643,26 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
                              :message "The program had not exited by the wait deadline"))
                     (when (funcall pause (min interval remaining)) (cancelled)))))))))
 
-(defun capture-program-output (program history-lines output-limit)
-  (call-with-program-daemon
-   program
-   (lambda ()
-     (call-with-current-program
-      program nil (program-read-deadline program) output-limit
-      (lambda (options)
-        (call-with-program-process
-         program
-         (lambda ()
-           (apply #'libtmux:capture-pane-bytes
-                  (slot-value program 'client) (slot-value program 'pane)
-                  :start (- history-lines) :join-lines t options))))))))
+(defun capture-program-output (program token deadline history-lines output-limit)
+  (flet ((capture ()
+           (call-with-current-program
+            program nil (program-read-deadline program) output-limit
+            (lambda (options)
+              (call-with-program-process
+               program
+               (lambda ()
+                 (apply #'libtmux:capture-pane-bytes
+                        (slot-value program 'client) (slot-value program 'pane)
+                        :start (- history-lines) :join-lines t options)))))))
+    (call-with-program-daemon
+     program
+     (lambda ()
+       (call-with-pause
+        token
+        (lambda (pause)
+          (call-repeating-reads (slot-value program 'client) pause deadline #'capture)))))))
 
-(defun read-program-result (program exit history-lines output-limit)
+(defun read-program-result (program token deadline exit history-lines output-limit)
   "Capture the output of a program that ended with EXIT, a status and a signal.
 A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
   (flet ((result (output)
@@ -593,7 +673,8 @@ A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
                          :result (result (make-array 0 :element-type '(unsigned-byte 8)))
                          :client (slot-value program 'client)
                          :outcome (libtmux:error-outcome condition) :message message)))
-      (handler-case (result (capture-program-output program history-lines output-limit))
+      (handler-case (result (capture-program-output
+                             program token deadline history-lines output-limit))
         (libtmux:output-limit-exceeded (condition)
           (fail 'libtmux:program-output-limit-exceeded condition
                 (format nil "The program exited, but its output exceeds ~D bytes"
@@ -605,33 +686,34 @@ A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
 (defun await-owned-program (program token timeout history-lines output-limit)
   (multiple-value-bind (timeout output-limit) (program-limits program timeout output-limit)
     (integer-argument history-lines 0 2147483647 "History lines")
-    (destructuring-bind (state exit result)
-        (call-with-program-lock
-         program (lambda ()
-                   (list (slot-value program 'state) (slot-value program 'exit)
-                         (slot-value program 'result))))
-      (cond
-        (result result)
-        ((eq state :closed)
-         (invalid-argument "The program is closed and retained no result"))
-        (t
-         ;; Once read, the exit stays known, whatever becomes of the pane.
-         (unless exit
-           (setf exit (multiple-value-list
-                       (await-program-exit program token (+ (monotonic-seconds) timeout)
-                                           output-limit)))
-           (call-with-program-lock
-            program
-            (lambda ()
-              (setf (slot-value program 'exit) exit)
-              (when (eq :running (slot-value program 'state))
-                (setf (slot-value program 'state) :exited)))))
-         (let ((result (read-program-result program exit history-lines output-limit)))
-           (call-with-program-lock
-            program
-            (lambda ()
-              (or (slot-value program 'result)
-                  (setf (slot-value program 'result) result))))))))))
+    (let ((deadline (+ (monotonic-seconds) timeout)))
+      (destructuring-bind (state exit result)
+          (call-with-program-lock
+           program (lambda ()
+                     (list (slot-value program 'state) (slot-value program 'exit)
+                           (slot-value program 'result))))
+        (cond
+          (result result)
+          ((eq state :closed)
+           (invalid-argument "The program is closed and retained no result"))
+          (t
+           ;; Once read, the exit stays known, whatever becomes of the pane.
+           (unless exit
+             (setf exit (multiple-value-list
+                         (await-program-exit program token deadline output-limit)))
+             (call-with-program-lock
+              program
+              (lambda ()
+                (setf (slot-value program 'exit) exit)
+                (when (eq :running (slot-value program 'state))
+                  (setf (slot-value program 'state) :exited)))))
+           (let ((result (read-program-result program token deadline exit history-lines
+                                              output-limit)))
+             (call-with-program-lock
+              program
+              (lambda ()
+                (or (slot-value program 'result)
+                    (setf (slot-value program 'result) result)))))))))))
 
 (defun terminate-owned-program (program signal)
   (let ((number (case signal
@@ -787,7 +869,10 @@ the pane also gets a pane-created hook of its own, which takes the place of a
 global one when that pane is respawned. Nothing else on the daemon is changed.
 
 TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
-I/O. Arguments are checked before any effect, and so is the size of the tmux
+I/O. Each step first lists the server. From 3.7 tmux cuts a reply short after
+100 milliseconds, and a listing that does not decode is read again until
+TIMEOUT; DEADLINE-EXCEEDED then has its DECODING-ERROR as ERROR-CAUSE. No step
+that changes something is sent twice. Arguments are checked before any effect, and so is the size of the tmux
 command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
 quoting signals INVALID-ARGUMENT and creates nothing.
 A program that cannot be executed is a result with an exit status, not an error
@@ -797,10 +882,10 @@ be executed, which a shell reports, and 1 from tmux for a longer ARGV.
 Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
-created. A failure after the session exists removes its pane and signals
-PROGRAM-START-FAILED; no step is retried. A cancellation or a deadline then
-signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the pane is removed,
-and PROGRAM-START-FAILED only when that removal failed.
+created. A failure after the session exists removes its pane, for which the
+client's timeout starts anew, and signals PROGRAM-START-FAILED. A cancellation
+or a deadline then signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once
+the pane is removed, and PROGRAM-START-FAILED only when that removal failed.
 See also: WAIT-PROGRAM, TERMINATE-PROGRAM, CLOSE-PROGRAM, WITH-PROGRAM,
 RUN-PROGRAM."
   (check-type client client)
@@ -830,8 +915,10 @@ CANCEL-TOKEN, from any thread, signals COMMAND-CANCELLED; either leaves PROGRAM
 running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
 the wait never costs the client the captures it has handed out. Each read
-takes a fresh snapshot of the server, six tmux launches with its command. A
-pane that disappeared or a daemon that exited signals STALE-TARGET; once the
+takes a fresh snapshot of the server, six tmux launches with its command. A read
+that tmux cut short is repeated until TIMEOUT, and DEADLINE-EXCEEDED then has
+its DECODING-ERROR as ERROR-CAUSE; an exit already read is kept for the next
+wait. A pane that disappeared or a daemon that exited signals STALE-TARGET; once the
 exit has been read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose
 ERROR-RESULT keeps the exit status or signal. The first completed wait fixes
 the result; later calls return it without I/O.
@@ -872,7 +959,8 @@ PROGRAM is closed only once its pane is gone: removed here, missing from a
 fresh capture of its daemon, or taken along by a daemon that exited. Idempotent
 after that. A pane that another actor respawned stays, and the failure's
 ERROR-CAUSE is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8
-can hide. TIMEOUT, by default the client's, is one deadline for the removal.
+can hide. TIMEOUT, by default the client's, is one deadline for the removal. A
+listing that tmux cut short is read again until then; the removal is sent once.
 Failure signals PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the
 client must still be open and reach the same daemon.
 See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM,

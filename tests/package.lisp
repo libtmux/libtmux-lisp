@@ -54,6 +54,7 @@
 (def-suite control-integration)
 (def-suite program-integration :description "Owned programs require isolated live tmux fixtures.")
 (def-suite program-actors-integration :description "Other actors on an owned program's pane require live tmux fixtures.")
+(def-suite program-listings-integration :description "Listings that tmux cuts short under an owned program require live tmux fixtures.")
 (def-suite configuration-integration)
 
 (defun run-suite (name)
@@ -75,6 +76,7 @@
           (:control-integration 'control-integration)
           (:program-integration 'program-integration)
           (:program-actors-integration 'program-actors-integration)
+          (:program-listings-integration 'program-listings-integration)
           (:configuration-integration 'configuration-integration)
           (:workspace 'workspace)
           (:integration 'integration))))
