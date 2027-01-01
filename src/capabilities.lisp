@@ -20,6 +20,7 @@
                 (:name "set-option" :flags ("-F" "-p"))
                 (:name "respawn-pane" :flags ("-k"))
                 (:name "set-hook" :flags ("-p"))
+                (:name "list-panes" :flags ("-F" "-a"))
                 (:name "display-message" :flags ("-p"))
                 (:name "capture-pane" :flags ("-J" "-p" "-S"))
                 (:name "kill-pane"))))

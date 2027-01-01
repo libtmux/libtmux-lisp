@@ -82,6 +82,13 @@
           ]
         },
         {
+          "command": "list-panes",
+          "flags": [
+            "-F",
+            "-a"
+          ]
+        },
+        {
           "command": "display-message",
           "flags": [
             "-p"

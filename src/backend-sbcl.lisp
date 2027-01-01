@@ -14,6 +14,14 @@
     notified))
 (defun current-thread () sb-thread:*current-thread*)
 
+(defun call-with-owned-resource (acquire function release)
+  "Call FUNCTION with the value of ACQUIRE and return its values.
+Every way out calls RELEASE with that value and whether FUNCTION returned."
+  (let ((resource (funcall acquire)) (normal nil))
+    (unwind-protect
+         (multiple-value-prog1 (funcall function resource) (setf normal t))
+      (funcall release resource normal))))
+
 (defun decode-utf8 (octets)
   (sb-ext:octets-to-string octets :external-format :utf-8))
 (defun encode-utf8 (text)

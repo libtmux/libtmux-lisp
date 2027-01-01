@@ -64,14 +64,17 @@
   - Cleanup removes the pane the start created, wherever it was moved, and
     with it only a window or session that held nothing else. An owner is
     closed once that pane is gone.
+  - `run-program` and `with-program` remove the pane on every exit.
   - The owner acts only on the process its start created. A pane another actor
     respawned signals `program-replaced`. On tmux 3.8 or newer, when a hook
-    restarts the same command, the second exit can still be taken for the
-    program's.
-  - A wait ends with the program, also when a child keeps its terminal open.
-  - A listing that tmux cut short under load is read again until the call's
-    deadline, and no command that changes something is sent twice. A start that
-    cannot remove its pane names the session that remains.
+    restarts the same command, or another client does while a slow hook holds
+    up the others, the second exit can still be taken for the program's.
+  - A wait ends with the program, also when a child keeps its terminal open or
+    writes to it without a pause.
+  - A step names one pane and lists no other, so what other clients change does
+    not disturb it. One that tmux cut short under load is repeated until the
+    call's deadline, and the program is started once. A start that cannot remove
+    its pane names the session that remains.
   - `terminate-program` signals through a process descriptor. It takes only
     `:signal`, runs from any thread and reaches a program that closed its
     terminal or outlived its pane.

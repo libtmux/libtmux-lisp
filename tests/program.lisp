@@ -99,42 +99,62 @@
                                argv))
       (funcall (shiftf action nil)))))
 
-(defclass cut-listing-transport (libtmux.internal::subprocess-transport)
-  ((cut-p :initform (constantly nil) :accessor cut-p)
-   (blank-p :initform (constantly nil) :accessor blank-p)
-   (changes :initform nil :accessor changes))
-  (:documentation "Runs real tmux and cuts a listing's reply short when CUT-P returns true for it.
-The row ends early, its newline stays and the exit status is 0, as when tmux
-reaches its limit. BLANK-P does the same for a listing whose pane rows end in
-their last field, the start command, and still decode. CHANGES names each
-command sent that changes something."))
+(defclass edited-reply-transport (libtmux.internal::subprocess-transport)
+  ((edit :initform nil :accessor edit)
+   (steps :initform nil :accessor steps))
+  (:documentation "Runs real tmux and lets EDIT change what it replied to an owned program's step.
+EDIT gets the step's name and the reply's text and returns the text to hand on.
+STEPS has the name of each step sent, newest first."))
+
+(defun step-name (argv)
+  "Return the tmux command that tells a guarded step in ARGV from the others, or NIL.
+An owned program's checks name pane formats too, so the order matters."
+  (when (find "if-shell" argv :test #'equal)
+    (find-if (lambda (name)
+               (find-if (lambda (argument) (search name argument)) argv))
+             '("new-session" "respawn-pane" "kill-pane" "capture-pane" "remain-on-exit"
+               "list-panes" "display-message"))))
 
 (defmethod libtmux.internal::execute-command :around
-    ((transport cut-listing-transport) argv &key &allow-other-keys)
-  (let ((outcome (call-next-method)) (guarded (find "if-shell" argv :test #'equal)))
-    (cond
-      (guarded
-       (let ((change (find-if (lambda (name)
-                                (find-if (lambda (argument) (search name argument)) argv))
-                              '("new-session" "respawn-pane" "kill-pane" "set-option"))))
-         (when change (push change (changes transport)))))
-      ((and (find "list-sessions" argv :test #'equal) (funcall (cut-p transport)))
-       (let ((bytes (slot-value outcome 'libtmux::stdout)))
-         (setf (slot-value outcome 'libtmux::stdout)
-               (concatenate '(vector (unsigned-byte 8))
-                            (subseq bytes 0 (floor (length bytes) 2)) '(10)))))
-      ((and (find "list-panes" argv :test #'equal) (funcall (blank-p transport)))
-       (setf (slot-value outcome 'libtmux::stdout)
-             (libtmux.internal::encode-utf8
-              (format nil "~{~A~^~%~}"
-                      (loop for line in (uiop:split-string
-                                         (libtmux.internal::strict-text
-                                          (slot-value outcome 'libtmux::stdout))
-                                         :separator '(#\Newline))
-                            collect (if (uiop:string-prefix-p "pane/1" line)
-                                        (subseq line 0 (1+ (position #\Tab line :from-end t)))
-                                        line)))))))
+    ((transport edited-reply-transport) argv &key &allow-other-keys)
+  (let ((outcome (call-next-method)) (step (step-name argv)))
+    (when step
+      (push step (steps transport))
+      (when (edit transport)
+        (setf (slot-value outcome 'libtmux::stdout)
+              (sb-ext:string-to-octets
+               (funcall (edit transport) step
+                        (sb-ext:octets-to-string (slot-value outcome 'libtmux::stdout)
+                                                 :external-format :latin-1))
+               :external-format :latin-1))))
     outcome))
+
+(defun map-lines (function text)
+  (format nil "~{~A~^~%~}"
+          (mapcar function (uiop:split-string text :separator '(#\Newline)))))
+
+(defun cut-row (step text)
+  "Cut the rows of an owned program in TEXT as tmux does at its time limit.
+What precedes the first format, the program's 32-digit mark, is still printed,
+and tmux exits 0."
+  (declare (ignore step))
+  (map-lines (lambda (line)
+               (if (eql 32 (position #\| line))
+                   (subseq line 0 (floor (+ 33 (length line)) 2))
+                   line))
+             text))
+
+(defun empty-row (step text)
+  "Empty the rows of an owned program in TEXT, for a limit reached before the first format."
+  (declare (ignore step))
+  (map-lines (lambda (line) (if (eql 32 (position #\| line)) "" line)) text))
+
+(defun cut-receipt (step text)
+  "Cut the receipt that says that a step's commands have all run."
+  (declare (ignore step))
+  (map-lines (lambda (line)
+               (if (uiop:string-suffix-p line ":complete") (subseq line 0 20) line))
+             text))
 
 (defclass cut-guard-transport (libtmux.internal::subprocess-transport)
   ((command :initform nil :accessor cut-command)
@@ -168,28 +188,32 @@ makes the text GUARD in the dispatch do so. SENT counts the dispatches."))
                  options))
         (call-next-method))))
 
-(defun cut-first (count)
-  "Return a CUT-P that cuts the next COUNT listings."
-  (lambda () (and (plusp count) (decf count) t)))
+(defun first-of-each-step (edit)
+  "Return an edit that applies EDIT to the first reply of each kind of step."
+  (let ((seen nil))
+    (lambda (step text)
+      (if (member step seen :test #'string=)
+          text
+          (progn (push step seen) (funcall edit step text))))))
 
-(defun release-after-output (client program text)
+(defun await-output (fixture program text)
+  "Wait until TEXT is on PROGRAM's screen; return its pane's ID."
+  (let ((pane (libtmux:id (libtmux:program-pane program))))
+    (unless (loop repeat 100
+                  thereis (search text (fixture-ok fixture "capture-pane" "-p" "-t" pane))
+                  do (sleep 1/20))
+      (error "~S never reached the program's screen" text))
+    pane))
+
+(defun release-after-output (fixture program text)
   "Wait until TEXT is on PROGRAM's screen, then send the line its read waits for.
 The end of the output can be missing when a program exits right after writing,
 so a program whose output a test asserts holds on until the test has seen it."
-  (let ((pane (libtmux:program-pane program)))
-    (unless (loop repeat 100
-                  thereis (search text (libtmux:capture-pane client pane))
-                  do (sleep 1/20))
-      (error "~S never reached the program's screen" text))
-    (libtmux:send-keys client pane '("Enter"))))
+  (fixture-ok fixture "send-keys" "-t" (await-output fixture program text) "Enter"))
 
-(defun release-until-ready (client program)
+(defun release-until-ready (fixture program)
   "Wait until PROGRAM has printed ready, so its traps are in place."
-  (unless (loop repeat 100
-                thereis (search "ready" (libtmux:capture-pane
-                                         client (libtmux:program-pane program)))
-                do (sleep 1/20))
-    (error "The program never printed ready")))
+  (await-output fixture program "ready"))
 
 (defun process-descriptors ()
   "Return the number of process descriptors this Lisp process holds."
@@ -210,6 +234,25 @@ so a program whose output a test asserts holds on until the test has seen it."
     (is (null (libtmux.internal::program-process-descriptor self self)))
     (is (= before (process-descriptors)))))
 
+(test program-daemon-descriptor-needs-a-daemon-that-still-runs
+  ;; The witness's own descriptor names a process that has exited, and this Lisp
+  ;; process stands in for one that has the same ID since.
+  (let* ((child (sb-ext:run-program "/bin/cat" '() :input :stream :wait nil))
+         (fd (libtmux.internal::open-process-descriptor (sb-ext:process-pid child)))
+         (self (sb-posix:getpid)) (before (process-descriptors)))
+    (flet ((descriptor ()
+             (libtmux.internal::witness-descriptor
+              (libtmux.internal::make-server-witness :pid self :fd fd))))
+      (unwind-protect
+           (let ((new (descriptor)))
+             (is (integerp new))
+             (libtmux.internal::close-descriptor new)
+             (close (sb-ext:process-input child))
+             (sb-ext:process-wait child)
+             (is (null (descriptor)))
+             (is (= before (process-descriptors))))
+        (libtmux.internal::close-descriptor fd)))))
+
 (test owned-program-releases-its-descriptors
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -227,7 +270,7 @@ so a program whose output a test asserts holds on until the test has seen it."
     (with-owned-program-client (client fixture)
       (libtmux:with-program
           (program client '("/bin/sh" "-c" "echo out; echo err >&2; read -r _; exit 7"))
-        (release-after-output client program "err")
+        (release-after-output fixture program "err")
         (let ((result (libtmux:wait-program program)))
           (is (eql 7 (libtmux:result-exit-status result)))
           (is (null (libtmux:result-signal result)))
@@ -254,25 +297,28 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :exited (libtmux:program-state program)))
           (is (eq result (libtmux:wait-program program))))))))
 
-(test owned-program-exit-is-known-while-a-child-keeps-the-terminal
-  ;; Tmux keeps the pane open when output was left to read at the program's exit
-  ;; and a child holds the terminal. It has the exit status all the same. The
-  ;; child's own output leaves some nearly every time, so try twice.
+(test owned-program-exit-is-known-while-a-child-writes-without-a-pause
+  ;; Output is then always left to read at the program's exit, so tmux keeps the
+  ;; pane open. It has the exit status all the same.
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       (loop repeat 2
             do (libtmux:with-program
-                   (owner client '("/bin/sh" "-c" "trap '' HUP; yes & sleep 0.2; exit 7"))
-                 (handler-case
-                     (is (eql 7 (libtmux:result-exit-status
-                                 (libtmux:wait-program owner :timeout 15 :history-lines 10))))
-                   (libtmux:deadline-exceeded (condition)
-                     (fail "The wait ran into its deadline with the pane at ~A: ~A"
-                           (fixture-ok fixture "display-message" "-p" "-t"
-                                       (libtmux:id (libtmux:program-pane owner))
-                                       "#{pane_dead}|#{pane_dead_status}")
-                           condition)
-                     (return))))))))
+                   (owner client '("/bin/sh" "-c"
+                                   "timeout -s KILL 8 yes bg & sleep 0.3; exit 7"))
+                 (let ((pane (libtmux:id (libtmux:program-pane owner))))
+                   (flet ((flag (name)
+                            (string-right-trim
+                             '(#\Newline)
+                             (fixture-ok fixture "display-message" "-p" "-t" pane name))))
+                     (handler-case
+                         (is (eql 7 (libtmux:result-exit-status
+                                     (libtmux:wait-program owner :timeout 5
+                                                                 :history-lines 10))))
+                       (libtmux:deadline-exceeded (condition)
+                         (fail "The wait ran into its deadline with the exit status ~A known: ~A"
+                               (flag "#{pane_dead_status}") condition)
+                         (return))))))))))
 
 (test (owned-program-ignores-a-hook-that-fails-and-prints
        :suite program-actors-integration)
@@ -306,7 +352,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           (program client '("/bin/sh" "-c"
                             "read -r line; echo \"got <$line>\"; read -r _; exit 3"))
         (libtmux:send-text client (libtmux:program-pane program) "typed $HOME; x" :enter t)
-        (release-after-output client program "got <typed")
+        (release-after-output fixture program "got <typed")
         (let ((result (libtmux:wait-program program)))
           (is (eql 3 (libtmux:result-exit-status result)))
           (is (search "got <typed $HOME; x>" (libtmux:result-output result))))))))
@@ -426,12 +472,15 @@ so a program whose output a test asserts holds on until the test has seen it."
     (with-owned-program-client (client fixture)
       (libtmux:with-program (program client '("/bin/sleep" "1000"))
         (let ((pane (libtmux:program-pane program))
-              (transport (slot-value client 'libtmux::transport)))
+              (transport (slot-value client 'libtmux::transport))
+              (launches 0))
           ;; Every tmux launch outlasts this wait, so its deadline falls
-          ;; inside a read.
+          ;; inside its one read.
           (setf (slot-value client 'libtmux::transport)
-                (make-instance 'delayed-transport :delay 1/5))
+                (make-instance 'delayed-transport
+                               :delay (lambda () (incf launches) (sleep 1/5))))
           (signals libtmux:deadline-exceeded (libtmux:wait-program program :timeout 1/10))
+          (is (= 3 launches) "One read launched tmux ~D times" launches)
           (setf (slot-value client 'libtmux::transport) transport)
           (let ((token (libtmux:make-cancellation-token)))
             (libtmux:cancel token)
@@ -462,7 +511,7 @@ so a program whose output a test asserts holds on until the test has seen it."
             (padding (make-string 60 :initial-element #\.)))
         (libtmux:with-program (program client (list "/bin/sh" "-c" lines "sh" padding)
                                        :height 10)
-          (release-after-output client program "line-1499 ")
+          (release-after-output fixture program "line-1499 ")
           ;; About 100,000 bytes of history exceed this byte bound; the owner
           ;; stays usable, and a narrower read succeeds.
           (signals libtmux:output-limit-exceeded
@@ -590,7 +639,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                                 started)))
                   (process (slot-value owner 'libtmux.internal::process))
                   (pane (libtmux:id (libtmux:program-pane owner))))
-             (release-until-ready client owner)
+             (release-until-ready fixture owner)
              (apply respawn fixture pane
                     (ecase command (:other (list "/bin/sh" "-c" replacement)) (:same nil)))
              (await-pane-row fixture pane
@@ -609,7 +658,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           (let ((owner (libtmux:start-program
                         client
                         '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000"))))
-            (release-until-ready client owner)
+            (release-until-ready fixture owner)
             (let ((pane (libtmux:id (libtmux:program-pane owner))))
               (respawn-from-a-hook fixture pane "-E")
               (await-pane-row fixture pane "0||"))
@@ -645,7 +694,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                      client '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000")))
              (process (slot-value owner 'libtmux.internal::process))
              (pane (libtmux:id (libtmux:program-pane owner))))
-        (release-until-ready client owner)
+        (release-until-ready fixture owner)
         (fixture-ok fixture "respawn-pane" "-k" "-t" pane "/bin/sleep" "2000")
         (let ((other (fixture-processes fixture)))
           (is (eq t (libtmux:terminate-program owner)))
@@ -779,40 +828,46 @@ so a program whose output a test asserts holds on until the test has seen it."
         (is (eq :closed (libtmux:program-state owner)))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
 
-(test (owned-program-reads-a-cut-listing-again :suite program-listings-integration)
+(test (owned-program-asks-again-after-a-cut-reply :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let ((transport (make-instance 'cut-listing-transport)))
-        (setf (slot-value client 'libtmux::transport) transport)
-        (flet ((cutting (step function)
-                 (setf (cut-p transport) (cut-first 3) (changes transport) nil)
-                 (unwind-protect
-                      (handler-case (funcall function)
-                        (libtmux:libtmux-error (condition)
-                          (fail "~A signalled ~S: ~A" step (type-of condition) condition)
-                          nil))
-                   (setf (cut-p transport) (constantly nil)))))
-          (let ((owner (cutting "The start"
-                                (lambda ()
-                                  (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))))
-            ;; Each command that changes something was sent once.
-            (is (equal '("new-session" "set-option" "set-option" "respawn-pane")
-                       (reverse (changes transport))))
-            (unless owner
-              (setf owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
-            (is (eql 7 (cutting "The wait"
-                                (lambda ()
-                                  (libtmux:result-exit-status
-                                   (libtmux:wait-program owner))))))
-            (cutting "The close" (lambda () (libtmux:close-program owner)))
-            (is (equal '("kill-pane") (changes transport)))
-            (is (eq :closed (libtmux:program-state owner)))))
-        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+      (loop
+        for (kind . edit) in (list (cons "row" #'cut-row) (cons "whole-row" #'empty-row)
+                                   (cons "receipt" #'cut-receipt))
+        for transport = (make-instance 'edited-reply-transport)
+        for record = (format nil "~A~A" (namestring (fixture-directory fixture)) kind)
+        do (setf (slot-value client 'libtmux::transport) transport)
+           (flet ((cutting (name function)
+                    (setf (edit transport) (first-of-each-step edit) (steps transport) nil)
+                    (handler-case (funcall function)
+                      (libtmux:libtmux-error (condition)
+                        (fail "~A with each first ~A cut signalled ~S: ~A"
+                              name kind (type-of condition) condition)
+                        nil)))
+                  (sent (step) (count step (steps transport) :test #'string=)))
+             (let ((owner (cutting
+                           "The start"
+                           (lambda ()
+                             (libtmux:start-program
+                              client (list "/bin/sh" "-c" "echo ran >>\"$0\"; exit 7" record))))))
+               (is (= 1 (sent "new-session")))
+               (is (= 1 (sent "respawn-pane")))
+               (when owner
+                 (is (eql 7 (cutting "The wait"
+                                     (lambda ()
+                                       (libtmux:result-exit-status
+                                        (libtmux:wait-program owner))))))
+                 (is (equal (format nil "ran~%") (uiop:read-file-string record)))
+                 (cutting "The close" (lambda () (libtmux:close-program owner)))
+                 (is (eq :closed (libtmux:program-state owner)))))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
 (test (owned-program-asks-again-after-a-cut-guard :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let ((transport (make-instance 'cut-guard-transport)) (owner nil))
+      (libtmux:fetch-sessions client)
+      (let ((transport (make-instance 'cut-guard-transport)) (owner nil)
+            (descriptors (process-descriptors)))
         (setf (slot-value client 'libtmux::transport) transport)
         (flet ((cutting (step command guard function)
                  (setf (cut-command transport) command (cut-guard transport) guard
@@ -824,36 +879,153 @@ so a program whose output a test asserts holds on until the test has seen it."
                           nil))
                    (is (= 0 (cut-remaining transport)) "~A: ~D refusals were left" step
                        (cut-remaining transport))
-                   (setf (cut-command transport) nil (cut-remaining transport) 0))))
-          ;; The pane's ID is the guard of every command that names the pane.
-          (setf owner (cutting "The start" "respawn-pane" "#{==:#{pane_id},%1}"
-                               (lambda ()
-                                 (libtmux:start-program client '("/bin/sh" "-c" "exit 7")))))
+                   (setf (cut-command transport) nil (cut-remaining transport) 0)))
+               (start () (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
+          ;; The end of the check of the server. A start that is refused there
+          ;; has created nothing, and keeps no descriptor.
+          (setf (cut-command transport) "new-session" (cut-guard transport) "1}}}"
+                (cut-remaining transport) 1000)
+          (handler-case (progn (libtmux:start-program client '("/bin/sleep" "1000") :timeout 1)
+                               (fail "The start returned"))
+            (libtmux:libtmux-error (condition)
+              (is (typep condition 'libtmux:deadline-exceeded)
+                  "The refused start signalled ~S: ~A" (type-of condition) condition)))
+          (setf (cut-command transport) nil)
+          (libtmux:fetch-sessions client)
+          (is (= descriptors (process-descriptors)))
+          (setf owner (cutting "The creation" "new-session" "1}}}" #'start))
           (is (= 4 (cut-sent transport)))
-          (unless owner
-            (setf owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
+          (when owner (libtmux:close-program owner))
+          ;; The pane's ID is the guard of every command that names the pane.
+          (setf owner (cutting "The start" "respawn-pane" "#{pane_id}" #'start))
+          (is (= 4 (cut-sent transport)))
+          (unless owner (setf owner (start)))
           ;; The chosen 1 of a cut ownership check is empty.
           (is (eql 7 (cutting "The wait" "capture-pane" ",1,0}"
                               (lambda ()
                                 (libtmux:result-exit-status (libtmux:wait-program owner))))))
           (cutting "The close" "kill-pane" ",1,0}"
                    (lambda () (libtmux:close-program owner)))
-          (is (eq :closed (libtmux:program-state owner))))
+          (is (eq :closed (libtmux:program-state owner)))
+          (is (= descriptors (process-descriptors))))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test (owned-program-steps-ignore-what-another-client-changes
+       :suite program-listings-integration)
+  ;; Another client opens or closes a window before every launch of tmux, so no
+  ;; two listings of the server agree.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((window nil) (changes 0))
+        (setf (slot-value client 'libtmux::transport)
+              (make-instance
+               'delayed-transport
+               :delay (lambda ()
+                        (when (plusp changes)
+                          (decf changes)
+                          (if window
+                              (fixture-ok fixture "kill-window" "-t" (shiftf window nil))
+                              (setf window (string-right-trim
+                                            '(#\Newline)
+                                            (fixture-ok fixture "new-window" "-d" "-P" "-F"
+                                                        "#{window_id}" "-t" "fixture:"
+                                                        "/bin/cat"))))))))
+        (flet ((changing (name count function)
+                 (setf changes count)
+                 (handler-case (funcall function)
+                   (libtmux:libtmux-error (condition)
+                     (fail "~A signalled ~S: ~A" name (type-of condition) condition)
+                     nil))))
+          (let ((owner (changing "The start" 1000
+                                 (lambda ()
+                                   (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))))
+            (when owner
+              (is (eql 7 (changing "The wait" 1000
+                                   (lambda ()
+                                     (libtmux:result-exit-status
+                                      (libtmux:wait-program owner))))))
+              ;; This one has to list the server, and does so until it is quiet.
+              (is (stringp (changing "The capture" 20
+                                     (lambda () (libtmux:id (libtmux:program-pane owner))))))
+              (changing "The close" 1000 (lambda () (libtmux:close-program owner)))
+              (is (eq :closed (libtmux:program-state owner)))))))
+      (is (equal (format nil "$0 fixture~%") (fixture-sessions fixture))))))
+
+(test (owned-program-start-takes-no-pane-of-a-hook :suite program-listings-integration)
+  ;; The hook opens a window whose command holds the new session's name and
+  ;; prints something. With the creation's reply cut as well, the start has to
+  ;; find its own pane in a list in which the hook's comes first.
+  (loop
+    for cut in '(nil t)
+    do (with-tmux-fixture (fixture)
+         (with-owned-program-client (client fixture)
+           (let ((transport (make-instance 'edited-reply-transport)))
+             (setf (slot-value client 'libtmux::transport) transport)
+             (when cut (setf (edit transport) (first-of-each-step #'cut-row)))
+             (fixture-ok fixture "set-hook" "-g" "after-new-session"
+                         (libtmux.internal::tmux-command-text
+                          (list "run-shell"
+                                (format nil "'~A' -S '~A' new-window -d -t =fixture: ~
+                                             'echo watching #{session_name}; exec sleep 1000'; ~
+                                             echo opened a window"
+                                        (test-tmux-program) (fixture-socket fixture)))))
+             (flet ((watching ()
+                      (remove-if-not
+                       (lambda (row) (search "watching libtmux-program-" row))
+                       (uiop:split-string
+                        (fixture-ok fixture "list-panes" "-a" "-F"
+                                    "#{pane_id} #{pane_pid} #{pane_start_command}")
+                        :separator '(#\Newline)))))
+               (let* ((owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7")))
+                      (hooked (watching)))
+                 (is (= 1 (length hooked)))
+                 (is (eql (if cut t nil)
+                          (and (member "list-panes" (steps transport) :test #'string=) t)))
+                 (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner))))
+                 (libtmux:close-program owner)
+                 (is (equal hooked (watching)))))
+             (is (equal (format nil "$0 fixture~%") (fixture-sessions fixture))))))))
+
+(test (owned-program-start-refuses-two-panes-with-its-command
+       :suite program-listings-integration)
+  ;; The hook repeats the placeholder's whole command in a window of the user's.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'edited-reply-transport)))
+        (setf (slot-value client 'libtmux::transport) transport
+              (slot-value client 'libtmux::timeout) 10
+              (edit transport) (first-of-each-step #'cut-row))
+        (fixture-ok fixture "set-hook" "-g" "after-new-session"
+                    (libtmux.internal::tmux-command-text
+                     (list "run-shell"
+                           (format nil "'~A' -S '~A' new-window -d -t =fixture: ~
+                                        #{pane_start_command}"
+                                   (test-tmux-program) (fixture-socket fixture)))))
+        (handler-case (progn (libtmux:start-program client '("/bin/sleep" "1000"))
+                             (fail "The start took one of two panes"))
+          (libtmux:program-start-failed (condition)
+            (let ((owner (libtmux:error-program condition)))
+              (is (typep (libtmux:error-cause condition) 'libtmux:stale-target))
+              (is (= 3 (length (fixture-processes fixture))))
+              (fixture-ok fixture "kill-pane" "-t" "fixture:1")
+              (libtmux:close-program owner)
+              (is (eq :closed (libtmux:program-state owner)))))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
 (test (owned-program-start-cut-after-its-creation-removes-the-session
        :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let* ((transport (make-instance 'cut-listing-transport))
+      (let* ((transport (make-instance 'edited-reply-transport))
              (end (+ (libtmux.internal::monotonic-seconds) 6)))
         (setf (slot-value client 'libtmux::transport) transport
-              ;; Every listing after the creation is cut until the start's time
-              ;; is over. The removal has time of its own.
-              (cut-p transport)
-              (lambda ()
-                (and (changes transport)
-                     (< (libtmux.internal::monotonic-seconds) (+ end 1/2)))))
+              ;; Every row is cut until the start's time is over. The removal
+              ;; has time of its own.
+              (edit transport)
+              (lambda (step text)
+                (if (< (libtmux.internal::monotonic-seconds) (+ end 1/2))
+                    (cut-row step text)
+                    text)))
         (handler-case
             (progn (libtmux:start-program
                     client '("/bin/sleep" "1000")
@@ -862,37 +1034,19 @@ so a program whose output a test asserts holds on until the test has seen it."
           (libtmux:libtmux-error (condition)
             (is (typep condition 'libtmux:deadline-exceeded)
                 "The start signalled ~S: ~A" (type-of condition) condition)
-            (is (typep (libtmux:error-cause condition) 'libtmux:decoding-error)))))
-      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
-
-(test (owned-program-start-finds-its-pane-after-a-row-without-its-command
-       :suite program-listings-integration)
-  ;; The creation's own listing is cut, so the start has to find its pane by the
-  ;; command, which the next two listings leave out.
-  (with-tmux-fixture (fixture)
-    (with-owned-program-client (client fixture)
-      (let ((transport (make-instance 'cut-listing-transport))
-            (cut (cut-first 1)) (blank (cut-first 2)))
-        (setf (slot-value client 'libtmux::transport) transport
-              (cut-p transport) (lambda () (and (changes transport) (funcall cut)))
-              (blank-p transport) (lambda () (and (changes transport) (funcall blank))))
-        (handler-case
-            (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
-              (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))
-          (libtmux:libtmux-error (condition)
-            (fail "The start signalled ~S: ~A" (type-of condition) condition)))
-        (is (not (funcall blank)) "No listing left the command out"))
+            ;; None when the time ended before the first cut row.
+            (is (typep (libtmux:error-cause condition) '(or null libtmux:decoding-error))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
 (test (owned-program-start-names-the-session-it-could-not-remove
        :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let ((transport (make-instance 'cut-listing-transport)))
+      (let ((transport (make-instance 'edited-reply-transport)))
         ;; The client's timeout bounds the removal.
         (setf (slot-value client 'libtmux::transport) transport
               (slot-value client 'libtmux::timeout) 2
-              (cut-p transport) (lambda () (changes transport)))
+              (edit transport) #'cut-row)
         (handler-case
             (progn (libtmux:start-program client '("/bin/sleep" "1000") :timeout 8)
                    (fail "The start returned"))
@@ -907,24 +1061,24 @@ so a program whose output a test asserts holds on until the test has seen it."
                                            :separator '(#\Newline))
                                 :test #'equal)))
               (is (typep cause 'libtmux:deadline-exceeded))
-              (is (typep (libtmux:error-cause cause) 'libtmux:decoding-error))
+              (is (typep (libtmux:error-cause cause) '(or null libtmux:decoding-error)))
               (is (= 1 (length left)))
               (is (search (first left) (libtmux:error-message condition))
                   "The condition does not name ~A: ~A" (first left) condition)
-              ;; Once listings can be read again the owner closes.
-              (setf (cut-p transport) (constantly nil))
+              ;; Once rows can be read again the owner closes.
+              (setf (edit transport) nil)
               (libtmux:close-program owner :timeout 30)
               (is (eq :closed (libtmux:program-state owner)))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
-(test (owned-program-wait-ends-while-every-listing-is-cut
+(test (owned-program-wait-ends-while-every-reply-is-cut
        :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
-      (let ((transport (make-instance 'cut-listing-transport)))
+      (let ((transport (make-instance 'edited-reply-transport)))
         (setf (slot-value client 'libtmux::transport) transport)
         (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
-          (setf (cut-p transport) (constantly t))
+          (setf (edit transport) #'cut-row)
           (handler-case (progn (libtmux:wait-program owner :timeout 1)
                                (fail "The wait returned"))
             (libtmux:libtmux-error (condition)
@@ -940,8 +1094,67 @@ so a program whose output a test asserts holds on until the test has seen it."
                 (is (typep condition 'libtmux:command-cancelled)
                     "The cancelled wait signalled ~S" (type-of condition))))
             (sb-thread:join-thread thread))
-          (setf (cut-p transport) (constantly nil))
+          (setf (edit transport) nil)
           (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
+
+(test owned-program-run-left-by-a-throw-removes-the-session
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (setf (slot-value client 'libtmux::transport)
+            (make-instance 'before-command-transport :text "pane_dead_status"
+                                                     :action (lambda () (throw 'left :left))))
+      (is (eq :left (catch 'left (libtmux:run-program client '("/bin/sleep" "1000")))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test owned-program-failed-cleanup-keeps-the-first-failure
+  ;; Another actor respawns the pane right before the close, which then refuses.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (flet ((failure (function)
+               (let ((pane nil))
+                 (setf (slot-value client 'libtmux::transport)
+                       (make-instance
+                        'before-command-transport :text "kill-pane"
+                        :action
+                        ;; The close runs without interrupts, another thread
+                        ;; with them.
+                        (lambda ()
+                          (sb-thread:join-thread
+                           (sb-thread:make-thread
+                            (lambda ()
+                              (let ((row (find "libtmux-program-"
+                                               (uiop:split-string (fixture-panes fixture)
+                                                                  :separator '(#\Newline))
+                                               :test #'uiop:string-prefix-p)))
+                                (setf pane (subseq row (position #\% row)))
+                                (fixture-ok fixture "respawn-pane" "-k" "-t" pane
+                                            "/bin/cat"))))))))
+                 (handler-case (progn (funcall function) nil)
+                   (libtmux:libtmux-error (condition)
+                     (fixture-ok fixture "kill-pane" "-t" pane)
+                     condition))))
+             (cleanup-failures (owner)
+               (map 'list #'type-of (libtmux:program-cleanup-failures owner))))
+        (let* ((owner nil)
+               (body (failure (lambda ()
+                                (libtmux:with-program (program client '("/bin/sleep" "1000"))
+                                  (setf owner program)
+                                  (error 'libtmux:invalid-argument :message "Body failure"))))))
+          (is (typep body 'libtmux:invalid-argument) "The body's failure became ~S" body)
+          (is (equal '(libtmux:program-replaced) (cleanup-failures owner))))
+        (let ((cleanup (failure (lambda ()
+                                  (libtmux:with-program (program client '("/bin/sleep" "1000"))
+                                    (libtmux:program-state program))))))
+          (is (typep cleanup 'libtmux:program-cleanup-failed)
+              "A failed close after the body gave ~S" cleanup))
+        (let ((both (failure (lambda ()
+                               (libtmux:run-program client '("/bin/sh" "-c" "seq 1 2000")
+                                                    :output-limit 4000)))))
+          (is (typep both 'libtmux:program-cleanup-failed) "The run gave ~S" both)
+          (when (typep both 'libtmux:program-cleanup-failed)
+            (is (typep (libtmux:error-cause both) 'libtmux:program-output-limit-exceeded))
+            (is (equal '(libtmux:program-replaced)
+                       (cleanup-failures (libtmux:error-program both))))))))))
 
 (test owned-program-start-cancellation-keeps-its-condition
   (with-tmux-fixture (fixture)
@@ -1086,7 +1299,7 @@ so a program whose output a test asserts holds on until the test has seen it."
     (with-owned-program-client (client fixture)
       (libtmux:with-program
           (owner client '("/bin/sh" "-c" "trap '' TERM; echo ready; read -r _"))
-        (release-until-ready client owner)
+        (release-until-ready fixture owner)
         (is (eq t (libtmux:terminate-program owner)))
         (signals libtmux:deadline-exceeded (libtmux:wait-program owner :timeout 1))
         (is (eq t (libtmux:terminate-program owner :signal :kill)))
@@ -1100,7 +1313,7 @@ so a program whose output a test asserts holds on until the test has seen it."
           (owner client '("/bin/sh" "-c"
                           "printf '[%s][%s]\\n' \"$LIBTMUX_INHERITED\" \"$LIBTMUX_GIVEN\"; read -r _")
                  :environment '(("LIBTMUX_GIVEN" . "a b;$HOME")))
-        (release-after-output client owner "]")
+        (release-after-output fixture owner "]")
         (is (search "[from the daemon][a b;$HOME]"
                     (libtmux:result-output (libtmux:wait-program owner))))))))
 
@@ -1123,6 +1336,17 @@ so a program whose output a test asserts holds on until the test has seen it."
                     (libtmux:run-program client (list program)
                                          :environment '(("libtmux.name" . "5"))))))))))
 
+(test owned-program-reports-a-pane-that-is-gone
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((owner (libtmux:start-program client '("/bin/sleep" "1000"))))
+        (fixture-ok fixture "kill-pane" "-t" (slot-value owner 'libtmux.internal::id))
+        (signals libtmux:stale-target (libtmux:program-pane owner))
+        (signals libtmux:stale-target (libtmux:wait-program owner))
+        (libtmux:close-program owner)
+        (is (eq :closed (libtmux:program-state owner)))
+        (is (null (libtmux:program-pane owner)))))))
+
 (test owned-program-wait-reports-a-daemon-that-exited
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -1132,5 +1356,6 @@ so a program whose output a test asserts holds on until the test has seen it."
         ;; The daemon exits under the wait and takes the session along.
         (signals libtmux:stale-target (libtmux:wait-program owner :timeout 25))
         (sb-thread:join-thread thread)
+        (signals libtmux:stale-target (libtmux:program-pane owner))
         (is (null (multiple-value-list (libtmux:close-program owner))))
         (is (eq :closed (libtmux:program-state owner)))))))

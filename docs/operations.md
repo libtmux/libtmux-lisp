@@ -500,7 +500,8 @@ Respawn:
 
 `run-program` runs an executable with literal arguments and returns how it
 ended. `start-program` returns the owner instead, and `with-program` closes
-that owner on every exit. All three need tmux 3.7 or newer.
+that owner on every exit, as `run-program` does. All three need tmux 3.7 or
+newer.
 
 Full program (ASDF loading, entry point):
 [program.lisp](../examples/program.lisp).
@@ -538,18 +539,18 @@ Full program (ASDF loading, entry point):
   then ends the daemon.
 - Every other pane, window and session stays. A session another actor opened a
   window in keeps that window and its `libtmux-program-` name.
-- The owner finds its pane by its tmux ID on the daemon that created it, in
-  whatever window or session another actor has moved it to, and
-  `program-pane` then returns the new capture. `close-program` marks the owner
-  closed only once that pane is gone. A client that reaches another daemon at
-  the same socket cannot tell, so the close then signals
-  `program-cleanup-failed`.
+- The owner names its pane by its tmux ID on the daemon that created it, in
+  whatever window or session another actor has moved it to. Its steps list no
+  other pane, so what other clients open, close or move does not disturb them.
+  `close-program` marks the owner closed only once that pane is gone. A client
+  that reaches another daemon at the same socket cannot tell, so the close then
+  signals `program-cleanup-failed`.
 - The program starts with the environment tmux gives every new pane: the
-  daemon's global environment and the session's, with `TERM`, `TMUX` and
-  `TMUX_PANE` set by tmux. `:environment` adds names or replaces their values
-  and cannot remove one. Each pair is a `-e NAME=VALUE` argument of a
-  short-lived `tmux` process, which other local users can read in the process
-  list.
+  daemon's global environment and the session's, with some names set by tmux.
+  `:environment` adds names or replaces their values and cannot remove one.
+  tmux overrides a few, such as `SHELL` and `TMUX_PANE`. Each pair is a
+  `-e NAME=VALUE` argument of a short-lived `tmux` process, which other local
+  users can read in the process list.
 - Arguments are argv, as in creation: no shell reads them. The tmux command
   that carries them, the directory and the environment must fit 16,000 bytes
   with its quoting; a larger one signals `invalid-argument` before a session
@@ -561,7 +562,10 @@ Full program (ASDF loading, entry point):
   it, as tmux rendered them: standard output and standard error merged, and
   the screen's blank rows kept. `:output-limit` bounds the bytes read, and
   tmux's `history-limit` bounds the lines that exist. Nothing in the result
-  says whether tmux had dropped older lines.
+  says whether tmux had dropped older lines, which a resize or another
+  client's `clear-history` can do as well.
+- The exit is returned as soon as tmux has it, also when a child of the
+  program still holds the terminal or writes to it without a pause.
 - Output over `:output-limit` signals `program-output-limit-exceeded` once the
   exit is known. Its `error-result` keeps the exit status or signal, with
   empty output. After `wait-program` the owner stays open for a read with
@@ -573,9 +577,8 @@ Full program (ASDF loading, entry point):
   executed, because `/usr/bin/env` executes it. tmux executes a longer one
   itself and reports 1.
 - Waiting reads the retained pane at intervals that grow from 20 milliseconds
-  to one second. Each read takes a fresh snapshot of the server and then runs
-  its command, six `tmux` launches in all, so a wait costs more on a larger
-  server. Blocking on the exit instead needs tmux 3.8's `wait-for` events.
+  to one second. Each read takes three `tmux` launches, whatever the size of
+  the server. Blocking on the exit instead needs tmux 3.8's `wait-for` events.
 - `:timeout` defaults to the client's, which is 30 seconds unless
   `open-client` was given another. `run-program` applies it to the start and
   the wait together, so a program that runs longer needs a larger `:timeout`.
@@ -596,7 +599,10 @@ Full program (ASDF loading, entry point):
   it also reaches a program that closed its terminal or outlived a respawn of
   its pane, and never the process that replaced it.
 - `program-pane` supplies the pane for `send-text`, `send-keys` and
-  `capture-pane` while the program runs.
+  `capture-pane` while the program runs. Its first call captures the whole
+  server, as `fetch-snapshot` does, and keeps the pane. It captures again only
+  when the client refuses the kept one, and signals `stale-target` when the
+  pane is gone.
 - Use an owner, like its client, from one thread at a time. Each read of tmux
   holds the client's one-operation lease, and a call from a second thread
   that lands during it signals `client-busy`; `close-program` reports that as
@@ -610,9 +616,10 @@ Full program (ASDF loading, entry point):
   pane that cannot be removed `program-cleanup-failed`. Both carry the
   owner in `error-program`, and `close-program` can be retried.
 - A cancellation or a deadline during the start signals `command-cancelled`
-  or `deadline-exceeded` itself once the pane is removed, as during a
-  wait. It arrives as the cause of `program-start-failed` only when that
-  removal failed.
+  or `deadline-exceeded` itself once the pane is removed, as during a wait.
+  If the pane could not be removed, or a `tmux` client did not end in time, as
+  when the daemon is stopped, the start signals `program-start-failed`. Only
+  when the pane was not removed does its message name the session.
 - The owner records the process its start created. When another actor has
   respawned the pane, `wait-program` signals `program-replaced` instead of
   reporting that process. `close-program` then leaves the pane and signals
@@ -635,13 +642,13 @@ Full program (ASDF loading, entry point):
   pane; `close-program` then removes the pane.
 - From tmux 3.7 the server
   [cuts a reply short after 100 milliseconds](https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125),
-  which a machine under heavy load reaches often. The client lists the server
-  before each step, and tmux checks the pane before it runs the command. An
-  owned program repeats a listing that does not decode and a check that tmux
-  did not finish until the call's `:timeout`, and runs no command that changes
-  something twice. After that the call signals `deadline-exceeded`, with the
-  last `decoding-error` as its cause. The client's other operations signal
-  `decoding-error` at once.
+  which a machine under heavy load reaches often. tmux also checks the daemon
+  and the pane before it runs a step's commands, and that check has the same
+  limit. An owned program repeats a step whose reply or check was cut until
+  the call's `:timeout`, and starts its program once all the same. After that
+  the call signals `deadline-exceeded`, with the last `decoding-error` or
+  `stale-target` as its cause. The client's other operations signal such a
+  condition at once.
 - The removal after a failed start or run has a time limit of its own, the
   client's timeout. When it fails too, the message names the `libtmux-program-`
   session that remains, and `error-program` gives the owner to close again.
