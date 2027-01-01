@@ -28,21 +28,18 @@
           (parse-integer version :start (1+ dot) :end suffix)
           (if suffix (1+ (- (char-code (char version suffix)) (char-code #\a))) 0))))
 
-(defun supported-version (text)
-  (let ((components (version-components text)))
-    (unless (loop for actual in components for minimum in '(3 3 1)
-                  when (> actual minimum) return t
-                  when (< actual minimum) return nil
-                  finally (return t))
-      (error 'libtmux:unsupported-tmux
-             :message (format nil "tmux 3.3a or newer is required; found ~A" text)))
-    (copy-seq text)))
-
 (defun version-at-least-p (actual minimum)
   (loop for value in (version-components actual) for bound in (version-components minimum)
         when (> value bound) return t
         when (< value bound) return nil
         finally (return t)))
+
+(defun supported-version (text)
+  (unless (version-at-least-p text *minimum-tmux-version*)
+    (error 'libtmux:unsupported-tmux
+           :message (format nil "tmux ~A or newer is required; found ~A"
+                            *minimum-tmux-version* text)))
+  (copy-seq text))
 
 (defstruct operation token owner)
 
@@ -127,6 +124,17 @@ never does.
 `libtmux:outcome-value`, `libtmux:respawn-pane`, `libtmux:respawn-window`,
 `libtmux:kill-pane`, `libtmux:kill-window`, `libtmux:kill-session`,
 `libtmux:kill-server` and `libtmux:close-client`
+
+**Running programs.** `libtmux:run-program` runs an executable with literal
+arguments in a session of its own, returns its exit status or signal with the
+output tmux rendered, and removes the pane it ran in. `libtmux:start-program`
+returns the owner instead, for `libtmux:wait-program`,
+`libtmux:terminate-program` and `libtmux:close-program`, and
+`libtmux:with-program` closes it on every exit. These need tmux 3.7 or newer.
+
+`libtmux:run-program`, `libtmux:start-program`, `libtmux:with-program`,
+`libtmux:wait-program`, `libtmux:terminate-program` and
+`libtmux:close-program`
 
 **Selecting, renaming and arranging.** Each operation takes captured targets
 and changes what is selected, how sessions, windows and panes are named, sized
@@ -340,9 +348,11 @@ failure signals CLEANUP-FAILED; the active owner still retains cleanup duty."))
                        (values nil nil))))))))))
 
 (defun execute-tmux (client arguments token timeout output-limit input &key keep-input-open)
-  (execute-command (slot-value client 'libtmux::transport)
-                   (client-argv client arguments) :input input :timeout timeout
-                   :output-limit output-limit :cancel-token token :keep-input-open keep-input-open))
+  (let ((*left-child-seconds* (left-client-seconds client)))
+    (execute-command (slot-value client 'libtmux::transport)
+                     (client-argv client arguments) :input input :timeout timeout
+                     :output-limit output-limit :cancel-token token
+                     :keep-input-open keep-input-open)))
 
 (in-package #:libtmux)
 

@@ -9,6 +9,24 @@ IDs. Persisted text is never accepted as executable format source.")
   "Private NIL/function checker called with client, witness and targets after preflight.
 Co-released consumers retain their original context across targetless operations.")
 
+(defvar *hooks-tolerated* nil
+  "True during a call whose tmux commands take a user's hooks as they come.
+A command that printed its completion receipt then counts as done, whatever exit
+status and messages a hook left.")
+
+(defun left-client-seconds (client)
+  "Return how long a tmux client may run on once CLIENT's call stops waiting, or NIL.
+A hook of the user's can hold up the client after the command itself. Tmux 3.5 to
+3.7 exits, and ends every session, when that hook then prints for a client that
+was killed. Five minutes outlast the hooks that people wait for. A call that waits
+only for *CHILD-PATIENCE* seconds leaves its client on every tmux."
+  (let ((witness (slot-value client 'libtmux::witness)))
+    (and (or *child-patience*
+             (and *hooks-tolerated*
+                  (not (and witness
+                            (version-at-least-p (server-witness-version witness) "3.8")))))
+         300)))
+
 (define-condition dispatch-precondition-failed (libtmux:stale-target) ()
   (:documentation "An additional live guard refused the payload before dispatch."))
 
@@ -69,9 +87,12 @@ Co-released consumers retain their original context across targetless operations
          (format-equal "start_time" (server-witness-start witness))
          (format-equal "version" (server-witness-version witness)))))
 
-(defun guarded-command (witness targets arguments nonce &optional preconditions)
+(defun guarded-command (witness targets arguments nonce &optional preconditions then)
+  ;; The commands in THEN share ARGUMENTS' command list: each runs only after
+  ;; the ones before it succeeded, and before tmux handles any other event.
   (let ((body (tmux-command-list
-               (list arguments (receipt-command (concatenate 'string nonce ":complete")))))
+               (append (list arguments) then
+                       (list (receipt-command (concatenate 'string nonce ":complete"))))))
         (reject-target (tmux-command-text (receipt-command (concatenate 'string nonce ":target")))))
     (dolist (precondition (reverse preconditions))
       (destructuring-bind (locator expression) precondition
@@ -87,11 +108,14 @@ Co-released consumers retain their original context across targetless operations
       (multiple-value-bind (locator guard) (target-guard target)
         (when guard
           (setf body (tmux-command-text (list "if-shell" "-F" "-t" locator guard body reject-target))))))
-    (list "-N" "if-shell" "-F" (server-guard witness)
-          (concatenate 'string
-                       (tmux-command-text (receipt-command (concatenate 'string nonce ":entered")))
-                       " ; " body)
-          (tmux-command-text (receipt-command (concatenate 'string nonce ":server"))))))
+    ;; From 3.7 a check that tmux does not finish in time expands to nothing.
+    ;; That says nothing about the server, unlike a finished one that is false.
+    (flet ((receipt (name) (tmux-command-text (receipt-command (format nil "~A:~A" nonce name)))))
+      (list "-N" "if-shell" "-F" (format nil "#{?~A,1,0}" (server-guard witness))
+            (concatenate 'string (receipt "entered") " ; " body)
+            (tmux-command-text
+             (list "if-shell" "-F" (format nil "#{?~A,,1}" (server-guard witness))
+                   (receipt "server") (receipt "unchecked")))))))
 
 (defun guarded-read-command (witness targets arguments)
   ;; An ordinary tmux client can open raw stdout only once. Refusal commands
@@ -129,7 +153,9 @@ Co-released consumers retain their original context across targetless operations
          (entered-p (byte-prefix-p entered bytes))
          (body (if entered-p (subseq bytes (length entered)) bytes))
          (server-rejected (byte-prefix-p (receipt-bytes nonce "server") body))
-         (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body)))
+         (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body))
+         (unchecked (byte-prefix-p (receipt-bytes nonce "unchecked") body))
+         (done nil))
     (when (and entered-p
                (byte-prefix-p (receipt-bytes nonce "precondition") body))
       (setf (slot-value outcome 'libtmux::status) :not-dispatched
@@ -137,6 +163,12 @@ Co-released consumers retain their original context across targetless operations
             (slot-value outcome 'libtmux::reason) :operation-precondition)
       (error 'dispatch-precondition-failed :client client :target (first targets)
              :outcome outcome :message "The live operation precondition refused the command"))
+    (when unchecked
+      (setf (slot-value outcome 'libtmux::status) :not-dispatched
+            (slot-value outcome 'libtmux::phase) :guard-rejected
+            (slot-value outcome 'libtmux::reason) :server-unchecked)
+      (error 'libtmux:stale-target :client client :target (first targets) :outcome outcome
+             :message "Tmux did not finish its check of the selected server"))
     (when (or server-rejected target-rejected)
       (when server-rejected (invalidate-client-generation client))
       (setf (slot-value outcome 'libtmux::status) :not-dispatched
@@ -149,18 +181,22 @@ Co-released consumers retain their original context across targetless operations
                (completed (and (>= end (length entered))
                                (not (mismatch complete bytes :start2 end)))))
           (setf (slot-value outcome 'libtmux::stdout)
-                (subseq bytes (length entered) (if completed end (length bytes))))
+                (subseq bytes (length entered) (if completed end (length bytes)))
+                ;; Tmux drops the rest of a command list when one of its
+                ;; commands fails, so only a hook's failure can remain.
+                done (and completed *hooks-tolerated*
+                          (member (libtmux:outcome-status outcome) '(:succeeded :failed))))
           (when (and (member (libtmux:outcome-status outcome) '(:succeeded :failed)) (not completed))
             (setf (slot-value outcome 'libtmux::status) :unknown
                   (slot-value outcome 'libtmux::reason) :missing-completion-receipt)))
         (when (member (libtmux:outcome-status outcome) '(:succeeded :failed))
           (setf (slot-value outcome 'libtmux::status) :unknown
                 (slot-value outcome 'libtmux::reason) :missing-dispatch-receipt)))
-    (when (and (eq (libtmux:outcome-status outcome) :succeeded)
+    (when (and (not done) (eq (libtmux:outcome-status outcome) :succeeded)
                (plusp (length (slot-value outcome 'libtmux::stderr))))
       (setf (slot-value outcome 'libtmux::status) :unknown
             (slot-value outcome 'libtmux::reason) :diagnostic-output))
-    (check-outcome outcome)))
+    (if done outcome (check-outcome outcome))))
 
 (defun target-context-current-p (client target)
   (let ((snapshot (slot-value target 'libtmux::snapshot)))
@@ -220,7 +256,7 @@ Co-released consumers retain their original context across targetless operations
 
 (defun perform-command (client targets arguments &key input cancel-token timeout output-limit observe
                                                     minimum-version feature version-flags raw-read
-                                                    argument-builder
+                                                    argument-builder then
                        &aux (preconditions (owned-dispatch-preconditions *dispatch-preconditions*))
                          (context-check *dispatch-context-check*))
   (unless (or (null context-check) (functionp context-check))
@@ -228,12 +264,13 @@ Co-released consumers retain their original context across targetless operations
   (setf timeout (or timeout (slot-value client 'libtmux::timeout))
         output-limit (or output-limit (slot-value client 'libtmux::output-limit))
         arguments (coerce (argument-vector arguments) 'list)
+        then (mapcar (lambda (command) (coerce (argument-vector command) 'list)) then)
         input (and input (octet-vector input)))
   (check-limits timeout output-limit)
   (check-command-envelope arguments)
   (when (and raw-read preconditions)
     (invalid-argument "Payload-only reads do not accept dispatch preconditions"))
-  (when (and raw-read (or input observe (not (equal (first arguments) "show-buffer"))))
+  (when (and raw-read (or input observe then (not (equal (first arguments) "show-buffer"))))
     (invalid-argument "The payload-only read path is reserved for show-buffer"))
   (handler-bind ((libtmux:libtmux-error
                    (lambda (condition) (setf (slot-value condition 'libtmux::client) client))))
@@ -268,7 +305,8 @@ Co-released consumers retain their original context across targetless operations
                               (let ((effective (command-version-flags client prepared version-flags)))
                                 (if raw-read
                                     (guarded-read-command witness current effective)
-                                    (guarded-command witness current effective nonce preconditions))))
+                                    (guarded-command witness current effective nonce preconditions
+                                                     then))))
                            (libtmux:libtmux-error (condition)
                              (preflight-failure client requested-arguments start condition))))
                 (outcome (execute-tmux client encoded token

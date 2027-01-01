@@ -131,6 +131,127 @@
     (is (eq :post-exit-drain (libtmux:outcome-reason result)))
     (is (= 0 (libtmux:outcome-exit-code result)))))
 
+(defun await-file (path &optional (seconds 30))
+  "Return true once PATH exists, or NIL after SECONDS."
+  (loop repeat (ceiling seconds 1/20)
+        thereis (probe-file path)
+        do (sleep 1/20)))
+
+(defun await-left-children (&optional (seconds 10))
+  "Return true once no thread reads from a child that its caller left."
+  (loop repeat (ceiling seconds 1/20)
+        thereis (notany (lambda (thread)
+                          (equal "libtmux left child" (sb-thread:thread-name thread)))
+                        (sb-thread:list-all-threads))
+        do (sleep 1/20)))
+
+(test child-left-by-its-caller-runs-on
+  ;; A child that has answered is not signalled, whichever way its caller leaves.
+  ;; One that stays silent is ended, and so is one that stays longer than allowed.
+  (let* ((directory (sb-posix:mkdtemp "/tmp/libtmux-lisp-left-XXXXXX"))
+         (caller sb-thread:*current-thread*)
+         (descriptors (length (directory "/proc/self/fdinfo/*")))
+         (process nil))
+    (labels ((file (name) (format nil "~A/~A" directory name))
+             (leave (script timeout &optional (seconds 30))
+               (let* ((libtmux.internal::*left-child-seconds* seconds)
+                      (libtmux.internal::*process-started-hook*
+                        (lambda (started) (setf process started)))
+                      (outcome (catch 'left
+                                 (libtmux.internal::run-process
+                                  (list "/bin/sh" "-c" script "sh" directory)
+                                  :timeout timeout))))
+                 (values (uiop:process-alive-p process) outcome))))
+      (unwind-protect
+           (progn
+             (multiple-value-bind (alive outcome)
+                 (leave "echo sent; sleep 3; echo late; touch $1/answered" 1)
+               (is-true alive)
+               (is (eq :deadline (libtmux:outcome-reason outcome)))
+               (is (string= (format nil "sent~%") (libtmux.internal::strict-text
+                                                   (libtmux:outcome-stdout outcome)))))
+             (let ((thread (sb-thread:make-thread
+                            (lambda ()
+                              (when (await-file (file "waits"))
+                                (sb-thread:interrupt-thread
+                                 caller
+                                 (lambda ()
+                                   (close (open (file "thrown") :direction :probe
+                                                                :if-does-not-exist :create))
+                                   (throw 'left :thrown))))))))
+               ;; This one answers right after the throw.
+               (multiple-value-bind (alive outcome)
+                   (leave (format nil "touch $1/waits; until [ -e $1/thrown ]; do :; done; ~
+                                       echo sent; sleep 2; echo late; touch $1/interrupted")
+                          30)
+                 (sb-thread:join-thread thread)
+                 (is-true alive)
+                 (is (eq :thrown outcome))))
+             (is (not (leave "sleep 3; touch $1/silent" 1/2)))
+             (is-true (leave "echo sent; sleep 30; touch $1/long" 1 1/2))
+             (is-true (await-left-children))
+             (is-true (probe-file (file "answered")))
+             (is-true (probe-file (file "interrupted")))
+             (sleep 1)
+             (is (null (probe-file (file "silent"))))
+             (is (null (probe-file (file "long"))))
+             ;; The Lisp process can exit meanwhile, for which it interrupts the thread.
+             ;; The exit of a child while interrupts wait holds back signals until then.
+             (libtmux.internal::call-uninterrupted
+              (lambda ()
+                (sb-ext:run-program "/bin/true" '())
+                (leave "echo sent; sleep 20" 1)))
+             (let ((reached nil))
+               (sb-thread:interrupt-thread
+                (find "libtmux left child" (sb-thread:list-all-threads)
+                      :key #'sb-thread:thread-name :test #'equal)
+                (lambda () (setf reached t)))
+               (is-true (loop repeat 100 thereis reached do (sleep 1/20))))
+             (is-true (uiop:process-alive-p process))
+             (sb-posix:kill (- (uiop:process-info-pid process)) sb-posix:sigkill)
+             (is-true (await-left-children))
+             (is (= descriptors (length (directory "/proc/self/fdinfo/*")))))
+        (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
+                                    :validate t :if-does-not-exist :ignore)))))
+
+(test child-left-in-silence-runs-on
+  ;; A command that may as well come later is never stopped. The patience with it
+  ;; does not include the time that its process took to start.
+  (let* ((directory (sb-posix:mkdtemp "/tmp/libtmux-lisp-left-XXXXXX"))
+         (done (format nil "~A/done" directory)))
+    (unwind-protect
+         (flet ((leave (script patience delay)
+                  (let ((libtmux.internal::*left-child-seconds* 30)
+                        (libtmux.internal::*child-patience* patience)
+                        (libtmux.internal::*before-dispatch-hook*
+                          (lambda (job) (declare (ignore job)) (sleep delay))))
+                    (libtmux:outcome-reason
+                     (libtmux.internal::run-process
+                      (list "/bin/sh" "-c" script "sh" directory) :timeout 30)))))
+           (is (eq :deadline (leave "sleep 3; touch $1/done" 1/2 0)))
+           (is (null (probe-file done)))
+           (is-true (await-left-children))
+           (is-true (probe-file done))
+           (is (null (leave "exit 0" 5 6))))
+      (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
+                                  :validate t :if-does-not-exist :ignore))))
+
+(test cleanup-is-not-cut-short-by-the-callers-deadline
+  ;; SBCL checks it at each lock and semaphore. This one has passed already.
+  (flet ((pause ()
+           (handler-case
+               (null (sb-thread:wait-on-semaphore (sb-thread:make-semaphore) :timeout 1/10))
+             (sb-sys:deadline-timeout () nil))))
+    (sb-sys:with-deadline (:seconds 0)
+      (is-true (libtmux.internal::call-uninterrupted #'pause))
+      (let ((released nil))
+        (libtmux.internal::call-with-owned-resource
+         (constantly nil) #'identity
+         (lambda (resource normal)
+           (declare (ignore resource normal))
+           (setf released (pause))))
+        (is-true released)))))
+
 (test cancellation-before-dispatch
   (let ((token (libtmux:make-cancellation-token)) (started nil))
     (libtmux:cancel token)

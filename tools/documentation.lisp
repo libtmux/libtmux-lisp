@@ -143,6 +143,7 @@
 (defparameter *index-groups*
   '(("Connect and manage lifetime" "client")
     ("Start and stop owned daemons" "daemon")
+    ("Run owned programs" "program")
     ("Acquire, traverse and project captured graphs" "capture" "model")
     ("Inspect outcomes and cancel work" "transport")
     ("Create sessions, windows and panes" "creation")
@@ -752,6 +753,61 @@
                   (or (asdf/component:component-description component)
                       (error "Missing module description: ~A" component))))))))
 
+(defun capability-reference (name)
+  "Return NAME after checking that it spells a public API as docs/api.md does."
+  (let* ((colon (position #\: name))
+         (package (and colon (find-package (string-upcase (subseq name 0 colon))))))
+    (multiple-value-bind (symbol status)
+        (and package (find-symbol (string-upcase (subseq name (1+ colon))) package))
+      (unless (and (eq status :external) (string= name (string-downcase name))
+                   (or (fboundp symbol) (find-class symbol nil)))
+        (error "The capability registry names ~S, which is not a public API" name))
+      name)))
+
+(defun render-capabilities ()
+  "Render capabilities.json from the registry and floor that the refusals read.
+An entry at the floor is refused by the floor check; a later one by its gate."
+  (let ((floor internal::*minimum-tmux-version*))
+    (flet ((write-pair (writer key value)
+             (com.inuoe.jzon:write-key writer key)
+             (com.inuoe.jzon:write-value writer value)))
+      (with-output-to-string (stream)
+        (com.inuoe.jzon:with-writer (writer :stream stream :pretty t)
+          (com.inuoe.jzon:with-object writer
+            (write-pair writer "schema" "libtmux-capabilities/1")
+            (write-pair writer "port" "lisp")
+            (com.inuoe.jzon:write-key writer "floor")
+            (com.inuoe.jzon:with-object writer
+              (write-pair writer "minimum" floor))
+            (com.inuoe.jzon:write-key writer "capabilities")
+            (com.inuoe.jzon:with-array writer
+              (dolist (entry internal::*capability-registry*)
+                (let ((since (getf entry :minimum-version)))
+                  (com.inuoe.jzon:with-object writer
+                    (write-pair writer "id" (string-downcase (getf entry :feature)))
+                    (write-pair writer "name" (getf entry :name))
+                    (write-pair writer "summary" (getf entry :summary))
+                    (write-pair writer "since" since)
+                    (write-pair writer "handling" "refuse")
+                    (write-pair writer "error"
+                                (capability-reference
+                                 (if (string= since floor)
+                                     "libtmux:unsupported-tmux"
+                                     "libtmux:unsupported-capability")))
+                    (com.inuoe.jzon:write-key writer "apis")
+                    (write-string-array
+                     writer (mapcar #'capability-reference (getf entry :apis)))
+                    (com.inuoe.jzon:write-key writer "commands")
+                    (com.inuoe.jzon:with-array writer
+                      (dolist (command (getf entry :commands))
+                        (com.inuoe.jzon:with-object writer
+                          (write-pair writer "command" (getf command :name))
+                          (when (getf command :flags)
+                            (com.inuoe.jzon:write-key writer "flags")
+                            (write-string-array writer (getf command :flags))))))))))
+            (com.inuoe.jzon:write-key writer "workarounds")
+            (write-string-array writer nil)))))))
+
 (defun synchronize (path text write-p)
   (let ((text (concatenate 'string (string-right-trim '(#\Newline) text)
                            (string #\Newline))))
@@ -773,5 +829,6 @@
   (synchronize "docs/workspace-api.md" (render-workspace-api) write-p)
   (synchronize "docs/fields.md" (render-fields) write-p)
   (synchronize "docs/modules.md" (render-modules) write-p)
+  (synchronize "capabilities.json" (render-capabilities) write-p)
   (when artifact-p (write-api-artifact artifact-path))
-  (format t "Public docstrings, API signatures, fields and module documentation: PASS~%"))
+  (format t "Public docstrings, API signatures, fields, module documentation and capability manifest: PASS~%"))

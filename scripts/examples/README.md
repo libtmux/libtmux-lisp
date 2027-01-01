@@ -3,7 +3,8 @@
 Runs the shipped examples and the tutorial against owned tmux daemons. Two
 groups run as separate supervised children: `core` (assertions, tutorial,
 quickstart, workspace command line, managed daemon, pane operations,
-configuration, and control on tmux 3.8 or newer) and `owned-workspace`. Each
+configuration, an owned program on tmux 3.7 or newer, and control on tmux 3.8
+or newer) and `owned-workspace`. Each
 example starts and stops its own daemon through the library. Evidence goes to
 `dist/examples-evidence.json`.
 

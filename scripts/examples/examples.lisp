@@ -6,7 +6,8 @@
 ;;; Two groups run as separate children, each under scripts/test-processes with
 ;;; its 60-second cap and descendant check: "core" (assertions, tutorial,
 ;;; quickstart, workspace command line, managed daemon, pane operations,
-;;; decoded configuration, and control on tmux 3.8 or newer) and
+;;; decoded configuration, an owned program on tmux 3.7 or newer, and control
+;;; on tmux 3.8 or newer) and
 ;;; "owned-workspace" (the owned-document command line and its example). Each
 ;;; example starts and stops its own daemon through the library. The combined
 ;;; evidence goes to dist/examples-evidence.json. LIBTMUX_TEST_TMUX selects a
@@ -261,13 +262,21 @@
         (run-lisp context script :directory root)))
     (length forms)))
 
-(defun control-example-p (context)
-  "True when the selected tmux is 3.8 or newer, the control mode floor."
+(defun selected-tmux-at-least-p (context minimum)
+  "True when the selected tmux is release 3.MINIMUM or newer."
   (multiple-value-bind (match groups)
       (cl-ppcre:scan-to-strings "^tmux ([0-9]+)\\.([0-9]+)" (context-version context))
     (and match
          (let ((major (parse-integer (aref groups 0))) (minor (parse-integer (aref groups 1))))
-           (or (> major 3) (and (= major 3) (>= minor 8)))))))
+           (or (> major 3) (and (= major 3) (>= minor minimum)))))))
+
+(defun program-example-p (context)
+  "True when the selected tmux is 3.7 or newer, the release owned programs need."
+  (selected-tmux-at-least-p context 7))
+
+(defun control-example-p (context)
+  "True when the selected tmux is 3.8 or newer, the control mode floor."
+  (selected-tmux-at-least-p context 8))
 
 (defun source-hashes (root)
   (cons :object
@@ -297,6 +306,9 @@
               (put "workspace_cli" (run-workspace-cli context directory)))
             (example context "managed-daemon.lisp")
             (example context "drive-panes.lisp")
+            (if (program-example-p context)
+                (progn (example context "program.lisp") (put "owned_program" "PASS"))
+                (put "owned_program" "SKIP: requires tmux 3.7 or newer"))
             (example context "configuration.lisp")
             (if (control-example-p context)
                 (progn (example context "control.lisp" :directory (context-root context))
@@ -321,7 +333,8 @@
                                                       (vector "libtmux/workspace"))))
             (if core
                 (append (list (cons "tutorial_daemon_cleanup" "PASS"))
-                        (loop for key in '("tutorial_lisp_blocks" "workspace_cli" "persistent_control")
+                        (loop for key in '("tutorial_lisp_blocks" "workspace_cli" "owned_program"
+                                           "persistent_control")
                               collect (assoc key evidence :test #'string=))
                         (list (cons "managed_daemon" "PASS") (cons "pane_operations" "PASS")
                               (cons "decoded_configuration" "PASS")))

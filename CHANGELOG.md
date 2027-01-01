@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- A command of one word, as in `new-session`, `new-window`, `split-window` and
+  `respawn-pane`, now runs through `/usr/bin/env` and no longer through
+  `/bin/sh`. The shell dropped environment variables with a name such as `a.b`.
+  What tmux shows as the pane's start command changes with it. A word that
+  holds an equals sign still takes the shell.
+
 ### Fixed
 
 - Run core and owned workspace examples in separate bounded child processes.
@@ -39,6 +47,10 @@
 - Preserve partial and uncertain command outcomes in workspace CLI JSON errors,
   including nested causes, failed steps and raw diagnostic bytes.
 
+- Keep a client's captures valid when tmux cuts short the row that names its
+  server. Such a reply says nothing about the server, and the operation still
+  signals `decoding-error`.
+
 ### Changed
 
 - Reduce nonempty capture acquisition from seven tmux launches to five, keeping
@@ -49,6 +61,52 @@
   examples' `PATH`, so `LIBTMUX_TEST_TMUX` still chooses the binary under test.
 
 ### Added
+
+- Add owned programs. `run-program` starts an executable with literal
+  arguments in a detached session of its own and returns its exit status or
+  signal with bounded output. `start-program`, `wait-program`,
+  `terminate-program`, `close-program` and `with-program` expose the steps.
+  Needs tmux 3.7 or newer; an older daemon signals `unsupported-capability`
+  before a session is created.
+
+  - Cleanup removes the pane the start created, wherever it was moved, and
+    with it only a window or session that held nothing else. An owner is
+    closed once that pane is gone.
+  - `run-program` and `with-program` remove the pane on every exit. An
+    interrupt that arrives during a close waits for it.
+  - The owner acts only on the process its start created. A pane another actor
+    respawned signals `program-replaced`. On tmux 3.8 or newer, when a hook
+    restarts the same command, or another client does while a slow hook holds
+    up the others, the second exit can still be taken for the program's.
+    Once a call has found a second process, every later one says so.
+  - A wait ends with the program, also when a child keeps its terminal open or
+    writes to it without a pause. `result-output-partial-p` then says that the
+    end of the output may be missing, and also that tmux held more history than
+    `:history-lines` asked for. A pane that another client pipes stays until
+    tmux has passed on all output, or until the wait's deadline is near.
+  - Hooks of the user's that fail or print do not fail a call, and a close does
+    not wait for a slow one: it leaves its `tmux` client running until the hook
+    ends, at most five minutes. On a tmux older than 3.8, which exits when such a
+    hook prints for a client that was killed, every call that ends early does so.
+  - A step names one pane and lists no other, so what other clients change does
+    not disturb it. One that tmux cut short under load is repeated until the
+    call's deadline, and the program is started once. A start that cannot prove
+    which pane is its own, or that it removed it, names the session that may
+    remain.
+  - A `PATH` in `:environment` reaches the program, and an executable without a
+    slash is looked up there. Without it both use the Lisp process's `PATH`.
+  - `terminate-program` signals through a process descriptor. It takes only
+    `:signal`, runs from any thread and reaches a program that closed its
+    terminal or outlived its pane.
+  - The exit status and signal are exact, and `result-signal` is always a
+    number. The end of the output can be missing when a program exits right
+    after writing. `program-output-limit-exceeded` and
+    `program-output-unavailable` keep the exit in `error-result`.
+
+- Publish `capabilities.json` for the documentation site. `mise run docs`
+  generates it from the registry the version checks read, and `mise run check`
+  fails when the two differ. It records `program-argv` and `program-owned`;
+  the other version-dependent operations are not recorded yet.
 
 - Add a "What is on here" capability directory to the session, window and pane
   reference entries, as the client entry has. Each lists the calls that take

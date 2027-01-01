@@ -14,6 +14,28 @@
     notified))
 (defun current-thread () sb-thread:*current-thread*)
 
+(defun call-uninterrupted (function)
+  "Call FUNCTION; an interrupt that arrives meanwhile waits until it has returned.
+A deadline that the caller set with SB-SYS:WITH-DEADLINE does not reach it."
+  (sb-sys:without-interrupts
+    (sb-sys:with-deadline (:seconds nil :override t) (funcall function))))
+
+(defun call-with-owned-resource (acquire function release)
+  "Call FUNCTION with the value of ACQUIRE and return its values.
+Every way out calls RELEASE with that value and whether FUNCTION returned. An
+interrupt, such as SB-THREAD:TERMINATE-THREAD, can end FUNCTION, and ACQUIRE
+where that uses this function itself. One that arrives between them or during
+RELEASE waits until RELEASE has returned, and a deadline of the caller's does not
+reach RELEASE."
+  (sb-sys:without-interrupts
+    (let ((resource (sb-sys:allow-with-interrupts (funcall acquire))) (normal nil))
+      (unwind-protect
+           (multiple-value-prog1
+               (sb-sys:with-local-interrupts (funcall function resource))
+             (setf normal t))
+        (sb-sys:with-deadline (:seconds nil :override t)
+          (funcall release resource normal))))))
+
 (defun decode-utf8 (octets)
   (sb-ext:octets-to-string octets :external-format :utf-8))
 (defun encode-utf8 (text)
@@ -33,6 +55,37 @@
   (info sb-alien:system-area-pointer) (flags sb-alien:unsigned-int))
 (sb-alien:define-alien-routine ("eventfd" eventfd-open) sb-alien:int
   (initial sb-alien:unsigned-int) (flags sb-alien:int))
+
+(defun open-process-descriptor (pid)
+  "Return a pidfd for PID, or NIL when that process no longer exists."
+  (let ((fd (pidfd-open pid 0)))
+    (cond ((>= fd 0) fd)
+          ((= (sb-alien:get-errno) sb-posix:esrch) nil)
+          (t (error 'libtmux:command-failed
+                    :message "Cannot open a descriptor for the program's process")))))
+
+(defun signal-process-group (fd signal)
+  "Send SIGNAL to the process group that pidfd FD leads; NIL when it is gone."
+  (cond ((zerop (pidfd-signal fd signal (sb-sys:int-sap 0) 4)) t)
+        ((= (sb-alien:get-errno) sb-posix:esrch) nil)
+        (t (error 'libtmux:command-failed
+                  :message "Cannot signal the program's process group"))))
+
+(defparameter *signal-numbers*
+  (loop for name in '("HUP" "INT" "QUIT" "ILL" "TRAP" "ABRT" "BUS" "FPE" "KILL" "USR1"
+                      "SEGV" "USR2" "PIPE" "ALRM" "TERM" "CHLD" "CONT" "STOP" "TSTP"
+                      "TTIN" "TTOU" "URG" "XCPU" "XFSZ" "VTALRM" "PROF" "WINCH" "IO" "SYS")
+        for symbol = (find-symbol (concatenate 'string "SIG" name) "SB-POSIX")
+        when (and symbol (boundp symbol)) collect (cons name (symbol-value symbol)))
+  "This platform's signal numbers by name, without the SIG prefix.")
+
+(defun signal-number (name)
+  "Return the number of the signal called NAME in any case, or NIL."
+  (cdr (assoc name *signal-numbers* :test #'string-equal)))
+
+(defun process-descriptor-current-p (fd)
+  "True while the process that pidfd FD names has not been reaped."
+  (zerop (pidfd-signal fd 0 (sb-sys:int-sap 0) 0)))
 
 (defun cancellation-event-open ()
   (eventfd-open 0 (logior #o2000000 sb-posix:o-nonblock)))
@@ -94,15 +147,20 @@
          path)))
     path))
 
+(defvar *command-path* nil
+  "The PATH each tmux client gets, or NIL for this process's own.")
+
 (defun process-environment ()
   (append '("LC_ALL=C.UTF-8" "SHLVL=0")
+          (when *command-path* (list (concatenate 'string "PATH=" *command-path*)))
           (remove-if
          (lambda (entry)
            (some (lambda (prefix)
                    (and (<= (length prefix) (length entry))
                         (string= prefix entry :end2 (length prefix))))
-                 '("TMUX=" "TMUX_PANE=" "LC_ALL=" "SHLVL="
-                   "BASH_COMPAT=" "BASH_XTRACEFD=")))
+                 (list* "TMUX=" "TMUX_PANE=" "LC_ALL=" "SHLVL="
+                        "BASH_COMPAT=" "BASH_XTRACEFD="
+                        (when *command-path* '("PATH=")))))
          (sb-ext:posix-environ))))
 
 (sb-alien:define-alien-type poll-entry

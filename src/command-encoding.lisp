@@ -63,9 +63,12 @@
        (unless (and arguments (plusp (length (first arguments)))
                     (not (char= #\- (char (first arguments) 0))))
          (invalid-argument "Command argv needs a nonempty, path-qualified leading-dash executable"))
-       (if (= 1 (length arguments))
-           (append '("/bin/sh" "-c" "exec \"$@\"" "libtmux-exec") arguments)
-           arguments)))
+       ;; Tmux gives a single word to a shell. Env runs it as it is, and unlike
+       ;; a shell leaves every variable alone, but takes NAME=VALUE for one.
+       (cond ((rest arguments) arguments)
+             ((find #\= (first arguments))
+              (append '("/bin/sh" "-c" "exec \"$@\"" "libtmux-exec") arguments))
+             (t (cons "/usr/bin/env" arguments)))))
     (t nil)))
 
 (defun check-command-envelope (arguments)

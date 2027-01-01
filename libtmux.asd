@@ -18,6 +18,8 @@
                       :description "SBCL/Linux synchronization and native operating-system capability checks.")
                (:file "src/process-sbcl" :if-feature (:and :sbcl :linux :x86-64)
                       :description "Bounded subprocess lifecycle, nonblocking pipe service and cleanup ownership.")
+               (:file "src/capabilities"
+                      :description "The tmux floor and the version-gated feature registry behind capabilities.json.")
                (:file "src/client"
                       :description "Connection scopes, single-operation leases and explicit raw tmux commands.")
                (:file "src/command-policy"
@@ -77,7 +79,9 @@
                (:file "src/buffers"
                       :description "Owned binary buffers, file transfer and explicit pane paste operations.")
                (:file "src/termination"
-                      :description "Exact entity deletion and separately proven explicit server termination.")))
+                      :description "Exact entity deletion and separately proven explicit server termination.")
+               (:file "src/program"
+                      :description "Owned programs: literal argv, exit status or signal, bounded output and scoped cleanup.")))
 
 (defsystem "libtmux/tests"
   :description "Local semantic tests for libtmux"
@@ -282,6 +286,8 @@
                (:file "tests/placement")
                (:file "tests/buffers")
                (:file "tests/pane-processes")
+               (:file "tests/program")
+               (:file "tests/program-hooks")
                (:file "tests/workspace-integration")
                (:file "tests/workspace-state-integration")
                (:file "tests/workspace-geometry-integration")
@@ -293,6 +299,6 @@
                (:file "tests/workspace-public-integration"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
-             (dolist (suite '(:transport-integration :integration :control-integration :configuration-integration :workspace-integration :workspace-inspection-integration :workspace-writer-integration :workspace-apply-integration :workspace-publication-integration :workspace-apply-race-integration :workspace-public-integration))
+             (dolist (suite '(:transport-integration :integration :control-integration :program-integration :program-actors-integration :program-listings-integration :program-hooks-integration :configuration-integration :workspace-integration :workspace-inspection-integration :workspace-writer-integration :workspace-apply-integration :workspace-publication-integration :workspace-apply-race-integration :workspace-public-integration))
                (unless (uiop:symbol-call :libtmux.tests :run-suite suite)
                  (error "libtmux ~A tests failed" suite)))))

@@ -143,6 +143,11 @@ reads it: [wait on a signal](docs/tutorial.md#drive-an-application-without-polli
   remove targets.
 - [`set-option`][api-set-option] and [`set-hook`][api-set-hook] write;
   [`show-options`][api-show-options] and [`show-hooks`][api-show-hooks] read.
+- [`run-program`][api-run-program] runs an executable with literal arguments
+  in a session of its own and returns its exit status or signal with bounded
+  output; [`with-program`][api-with-program] owns one that is still running.
+  Both need tmux 3.7 or newer.
+  [Owned programs](docs/operations.md#owned-programs).
 
 More: [operation contracts](docs/operations.md) ·
 [decoded configuration](docs/configuration.md)
@@ -559,7 +564,8 @@ Validates, previews and applies a workspace against an explicit endpoint.
 - **Unreleased.** Load it from a checkout; the API may change.
 - **Platform.** SBCL on Linux x86-64, WSL included.
   [Process requirements](docs/transport.md#supported-process-boundary).
-- **tmux.** 3.3a or newer. [Control connections](docs/control.md) need 3.8.
+- **tmux.** 3.3a or newer. [Owned programs](docs/operations.md#owned-programs)
+  need 3.7 and [control connections](docs/control.md) 3.8.
 - **One operation per client.** Calls block; a second concurrent call signals
   [`client-busy`][api-client-busy].
 - **Closing a client leaves tmux running.**
@@ -630,6 +636,7 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-read-filter]: https://libtmux.org/lisp/reference/libtmux-json-read-filter/
 [api-resize-pane]: https://libtmux.org/lisp/reference/libtmux-resize-pane/
 [api-resize-window]: https://libtmux.org/lisp/reference/libtmux-resize-window/
+[api-run-program]: https://libtmux.org/lisp/reference/libtmux-run-program/
 [api-send-text]: https://libtmux.org/lisp/reference/libtmux-send-text/
 [api-session]: https://libtmux.org/lisp/reference/libtmux-session-type/
 [api-set-hook]: https://libtmux.org/lisp/reference/libtmux-set-hook/
@@ -644,6 +651,7 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-with-client]: https://libtmux.org/lisp/reference/libtmux-with-client/
 [api-with-connection]: https://libtmux.org/lisp/reference/libtmux-control-with-connection/
 [api-with-daemon]: https://libtmux.org/lisp/reference/libtmux-with-daemon/
+[api-with-program]: https://libtmux.org/lisp/reference/libtmux-with-program/
 [api-with-reconnection]: https://libtmux.org/lisp/reference/libtmux-control-with-reconnection/
 [api-workspace]: https://libtmux.org/lisp/workspace/reference/libtmux-workspace/
 [api-write-filter]: https://libtmux.org/lisp/reference/libtmux-json-write-filter/
