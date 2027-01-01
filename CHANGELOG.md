@@ -65,7 +65,7 @@
     with it only a window or session that held nothing else. An owner is
     closed once that pane is gone.
   - `run-program` and `with-program` remove the pane on every exit. An
-    interrupt that arrives during the removal waits for it.
+    interrupt that arrives during a close waits for it.
   - The owner acts only on the process its start created. A pane another actor
     respawned signals `program-replaced`. On tmux 3.8 or newer, when a hook
     restarts the same command, or another client does while a slow hook holds

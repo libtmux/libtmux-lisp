@@ -14,6 +14,10 @@
     notified))
 (defun current-thread () sb-thread:*current-thread*)
 
+(defun call-uninterrupted (function)
+  "Call FUNCTION; an interrupt that arrives meanwhile waits until it has returned."
+  (sb-sys:without-interrupts (funcall function)))
+
 (defun call-with-owned-resource (acquire function release)
   "Call FUNCTION with the value of ACQUIRE and return its values.
 Every way out calls RELEASE with that value and whether FUNCTION returned. An

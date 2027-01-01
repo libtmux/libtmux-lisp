@@ -424,7 +424,8 @@ is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8 can hide.
 TIMEOUT, by default the client's, is one deadline for the removal; a check that
 tmux cut short is asked again until then. Failure signals PROGRAM-CLEANUP-FAILED
 and keeps the owner open for a retry; the client must still be open and reach
-the same daemon.
+the same daemon. An interrupt that arrives during the close, such as the end of
+the thread, waits for it.
 
 See also: [program-cleanup-failures](#program-cleanup-failures-function), [program-replaced](#program-replaced-type), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
 

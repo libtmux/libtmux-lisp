@@ -1140,7 +1140,11 @@ so a program whose output a test asserts holds on until the test has seen it."
                    (list "WITH-PROGRAM"
                          (lambda ()
                            (libtmux:with-program (owner client '("/bin/sleep" "1000"))
-                             (libtmux:program-state owner)))))
+                             (libtmux:program-state owner))))
+                   (list "CLOSE-PROGRAM"
+                         (lambda ()
+                           (libtmux:close-program
+                            (libtmux:start-program client '("/bin/sleep" "1000"))))))
         do (loop
              for (kind interrupt)
                in (list (list "throw"

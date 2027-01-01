@@ -1171,12 +1171,14 @@ is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8 can hide.
 TIMEOUT, by default the client's, is one deadline for the removal; a check that
 tmux cut short is asked again until then. Failure signals PROGRAM-CLEANUP-FAILED
 and keeps the owner open for a retry; the client must still be open and reach
-the same daemon.
+the same daemon. An interrupt that arrives during the close, such as the end of
+the thread, waits for it.
 See also: WITH-PROGRAM, PROGRAM-CLEANUP-FAILURES, TERMINATE-PROGRAM,
 PROGRAM-REPLACED."
   (check-type program program)
   (let ((libtmux.internal::*hook-failures-accepted* t))
-    (libtmux.internal::close-owned-program program timeout)))
+    (libtmux.internal::call-uninterrupted
+     (lambda () (libtmux.internal::close-owned-program program timeout)))))
 
 (defun run-program (client argv &key cwd environment width height (history-lines 2000)
                                   cancel-token timeout output-limit)

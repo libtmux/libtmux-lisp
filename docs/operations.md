@@ -501,8 +501,8 @@ Respawn:
 `run-program` runs an executable with literal arguments and returns how it
 ended. `start-program` returns the owner instead, and `with-program` closes
 that owner on every exit, as `run-program` does. A throw, or an interrupt such
-as the end of the thread, that arrives during that close waits for it, at most
-the client's timeout. All three need tmux 3.7 or newer.
+as the end of the thread, that arrives during a close waits for it, at most the
+client's timeout. All three need tmux 3.7 or newer.
 
 Full program (ASDF loading, entry point):
 [program.lisp](../examples/program.lisp).
