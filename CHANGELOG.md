@@ -61,8 +61,9 @@
     with it only a window or session that held nothing else. An owner is
     closed once that pane is gone.
   - The owner acts only on the process its start created. A pane another actor
-    respawned signals `program-replaced`. On tmux 3.8 or newer the exit of a
-    replacement that a hook started can still be taken for the program's.
+    respawned signals `program-replaced`. On tmux 3.8 or newer, when a hook
+    restarts the same command, the second exit can still be taken for the
+    program's.
   - `terminate-program` signals through a process descriptor. It takes only
     `:signal`, runs from any thread and reaches a program that closed its
     terminal or outlived its pane.

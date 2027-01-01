@@ -7,6 +7,9 @@ The owner's name follows as one more argument, which the shell ignores.")
 (defparameter *program-status-format*
   "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}")
 
+(defparameter *program-start-record* "@libtmux-program-start"
+  "The pane option in which a start records the command and process it created.")
+
 (defparameter *program-respawn-mark* "@libtmux-program-respawned"
   "The pane option that a respawn of an owned pane sets, from tmux 3.8.")
 
@@ -53,8 +56,8 @@ and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
 is part of it. Nothing says whether tmux had dropped older lines. Readers return
 owned values without I/O.
-On tmux 3.8 or newer all of it can be a second process's when a hook respawned
-the pane after the program had exited; see PROGRAM-REPLACED.
+On tmux 3.8 or newer all of it can be a second process's when a hook restarted
+the same command after the program had exited; see PROGRAM-REPLACED.
 See also: LIBTMUX:WAIT-PROGRAM, LIBTMUX:RESULT-EXIT-STATUS,
 LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT, LIBTMUX:PROGRAM-REPLACED."))
 
@@ -68,6 +71,11 @@ LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT, LIBTMUX:PROGRAM-REPLACED."))
 (defun program-reply-format (program format)
   "Return the tmux format that prints FORMAT as a line READ-PROGRAM-REPLY finds."
   (format nil "~A|~A|" (slot-value program 'name) format))
+
+(defun program-start-record (program pid)
+  "Return the tmux format for the record of a pane that runs its command as PID.
+The reply format ends it, so a record that tmux cut off is not taken for whole."
+  (format nil "#{pane_start_command} ~A" (program-reply-format program pid)))
 
 (defun read-program-reply (program text)
   "Return the fields of the line in TEXT that PROGRAM-REPLY-FORMAT printed, or NIL.
@@ -158,10 +166,11 @@ client its daemon witness, and with it every capture the client has handed out."
 
 (defun program-owned-expression (program reaped)
   "Return the tmux format that is true while PROGRAM's pane is still its own.
-Through tmux 3.7 a pane prints the ID of the process it last started. From 3.8
-it prints none once its terminal is closed, whoever ran there; a respawn then
-shows by the mark it left. Tmux records an exit on the pane as it collects the
-process, so the pane has one exactly when REAPED says the process has gone."
+A respawn with another command changes what the start recorded. Through tmux 3.7
+a pane also prints the ID of the process it last started. From 3.8 it prints
+none once its terminal is closed, whoever ran there; a respawn then shows by the
+mark it left. Tmux records an exit on the pane as it collects the process, so
+the pane has one exactly when REAPED says the process has gone."
   (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked)))
     (format-conjunction
      (append
@@ -169,7 +178,8 @@ process, so the pane has one exactly when REAPED says the process has gone."
       '("1")
       (when marked (list (format nil "#{==:#{~A},}" *program-respawn-mark*)))
       (when pid
-        (list (if marked
+        (list (format-equal *program-start-record* (program-start-record program pid))
+              (if marked
                   (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
                   (format-equal "pane_pid" pid))
               (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
@@ -376,14 +386,17 @@ is reported through the cleanup condition, which carries both."
 
 (defun spawn-commands (program target argv cwd environment)
   "Return the command that starts ARGV in pane ID TARGET and those that follow it.
-They run in one command list. The PID is printed right after the respawn: a
-user's hook on a later command can wait, and tmux 3.8 prints none once a program
-has closed its terminal. From 3.8 a hook set after the program's own respawn
-marks the pane at the next one."
+They run in one command list. Tmux runs no hook of a user's after a respawn, so
+the record that follows it is of this process; the PID printed next comes from
+the record. From 3.8 a hook set after the program's own respawn marks the pane
+at the next one."
   (values (append (list "respawn-pane" "-t" target "-k")
                   (creation-options cwd environment argv nil t nil))
-          (list* (list "display-message" "-p" "-t" target
-                       (program-reply-format program "#{pane_pid}"))
+          (list* (list "set-option" "-p" "-F" "-t" target *program-start-record*
+                       (program-start-record program "#{pane_pid}"))
+                 (list "display-message" "-p" "-t" target
+                       (format nil "#{s/^.* (~A[|][0-9]+[|])$/\\1/:~A}"
+                               (slot-value program 'name) *program-start-record*))
                  (when (slot-value program 'marked)
                    (list (list "set-hook" "-p" "-t" target "pane-created"
                                (tmux-command-text (list "set-option" "-p" "-t" target
@@ -402,7 +415,7 @@ own: a command that fits here fits the pane it gets."
 
 (defun spawn-program (program argv cwd environment options)
   "Replace the placeholder with ARGV; return the new process's ID.
-Tmux prints the ID in the command list that starts the process, so the ID is
+Tmux records the ID in the command list that starts the process, so the ID is
 that process's even when it exits at once or another actor respawns the pane."
   (let* ((pane (slot-value program 'pane))
          (text (outcome-text
@@ -692,14 +705,16 @@ ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
 that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
 owned program if it outlived its pane. ERROR-PROGRAM keeps the owner.
 
-Tmux 3.7 names the process a pane last started, which shows every respawn. From
-3.8 a pane whose terminal is closed names none, so START-PROGRAM sets a hook on
-its pane that marks a respawn. Tmux runs no hook for a respawn that is itself a
-hook's command, such as respawn-pane in pane-died, and runs hooks late while
-one waits for a foreground run-shell. A replacement made then is taken for the
-program in two cases: both have exited, so WAIT-PROGRAM returns the second
-one's exit; or the program still runs and the pane has no terminal, because the
-second closed it or respawn-pane -E emptied the pane.
+A respawn with another command always shows. So does every respawn on tmux 3.7,
+which names the process a pane last started. From 3.8 a pane whose terminal is
+closed names none, so START-PROGRAM sets a hook on its pane that marks a
+respawn. Tmux runs no hook for a respawn that is itself a hook's command, such
+as respawn-pane in pane-died, and runs hooks late while one waits for a
+foreground run-shell. If such a respawn also keeps the program's command, as
+respawn-pane does when it is given none, the second process is taken for the
+program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
+exit; or the program still runs and the pane has no terminal, because the second
+closed it or respawn-pane -E emptied the pane.
 See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)
@@ -728,8 +743,8 @@ See also: CLOSE-PROGRAM, PROGRAM-CLEANUP-FAILED, WITH-PROGRAM."
 
 (defun result-exit-status (result)
   "Return the program's exit status, or NIL when a signal ended it. No I/O.
-On tmux 3.8 or newer it can be a second process's when a hook respawned the
-pane after the program had exited; see PROGRAM-REPLACED.
+On tmux 3.8 or newer it can be a second process's when a hook restarted the same
+command after the program had exited; see PROGRAM-REPLACED.
 See also: RESULT-SIGNAL, WAIT-PROGRAM, PROGRAM-REPLACED."
   (slot-value result 'libtmux.internal::exit-status))
 
@@ -737,8 +752,8 @@ See also: RESULT-SIGNAL, WAIT-PROGRAM, PROGRAM-REPLACED."
   "Return the number of the signal that ended the program, or NIL. No I/O.
 NIL means the program exited. The value is always an integer: 15 after
 TERMINATE-PROGRAM's :TERM and 9 after its :KILL. On tmux 3.8 or newer it can
-be a second process's when a hook respawned the pane after the program had
-exited; see PROGRAM-REPLACED.
+be a second process's when a hook restarted the same command after the program
+had exited; see PROGRAM-REPLACED.
 See also: RESULT-EXIT-STATUS, TERMINATE-PROGRAM, PROGRAM-REPLACED."
   (slot-value result 'libtmux.internal::signal))
 
@@ -804,8 +819,8 @@ program exits right after writing; the exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
 processes have exited. One respawn escapes that on tmux 3.8 or newer: when a
-hook respawned the pane after the program had exited, the exit and output
-returned can be the second process's. PROGRAM-REPLACED says when.
+hook restarted the same command after the program had exited, the exit and
+output returned can be the second process's. PROGRAM-REPLACED says when.
 
 TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was given,
 bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
@@ -880,7 +895,7 @@ exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
 carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
 in PROGRAM-CLEANUP-FAILURES.
 On tmux 3.8 or newer the exit and output can be a second process's when a hook
-respawned the pane after the program had exited; see PROGRAM-REPLACED.
+restarted the same command after the program had exited; see PROGRAM-REPLACED.
 See also: START-PROGRAM, WITH-PROGRAM, RESULT-EXIT-STATUS, RESULT-OUTPUT,
 PROGRAM-REPLACED."
   (check-type client client)

@@ -434,38 +434,49 @@ so a program whose output a test asserts holds on until the test has seen it."
        :suite program-actors-integration)
   ;; OWNED and REPLACEMENT are what the two processes run, and ROW is what the
   ;; replacement leaves on the pane. Tmux 3.7 prints its process ID as well.
-  ;; A replacement that ignores the hangup outlives its pane, so it ends once
-  ;; the daemon's socket is gone.
+  ;; A respawn without a command repeats the program's, which then takes its
+  ;; other branch. A replacement that ignores the hangup outlives its pane, so
+  ;; it ends once the daemon's socket is gone.
   (loop
-    with ends-with-its-terminal = '("/bin/sleep" "1000")
-    with outlives-its-terminal
-      = '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000")
-    with live = '("/bin/sleep" "2000")
-    with exited = '("/bin/sh" "-c" "exit 3")
+    with ends-with-its-terminal = "echo ready; exec sleep 1000"
+    with outlives-its-terminal = "trap '' HUP; echo ready; exec sleep 1000"
+    with live = "exec sleep 2000"
+    with exited = "exit 3"
     with terminal-closed
-      = '("/bin/sh" "-c"
-          "trap '' HUP; exec 0<&- 1>&- 2>&-; while [ -S ${TMUX%%,*} ]; do sleep 0.1; done")
-    for (label owned respawn replacement row)
-      in `(("live" ,ends-with-its-terminal respawn-from-a-command ,live "0||pid")
-           ("exited" ,ends-with-its-terminal respawn-from-a-command ,exited "1|3|")
-           ("live without a terminal"
-            ,ends-with-its-terminal respawn-from-a-command ,terminal-closed "0||")
-           ;; Respawned by a hook, which leaves no mark. The process ID gives
-           ;; the first away; for the others the owned process shows that the
-           ;; pane's exit, or the lack of one, is not its own.
-           ("live, from a hook, with the owned program alive"
-            ,outlives-its-terminal respawn-from-a-hook ,live "0||pid")
-           ("exited, from a hook, with the owned program alive"
-            ,outlives-its-terminal respawn-from-a-hook ,exited "1|3|")
-           ("live without a terminal, from a hook, with the owned program gone"
-            ,ends-with-its-terminal respawn-from-a-hook ,terminal-closed "0||"))
+      = "trap '' HUP; exec 0<&- 1>&- 2>&-; while [ -S ${TMUX%%,*} ]; do sleep 0.1; done"
+    for (label owned respawn command replacement row)
+      in `(("live without a terminal"
+            ,ends-with-its-terminal respawn-from-a-command :other ,terminal-closed "0||")
+           ("exited, with the same command"
+            ,ends-with-its-terminal respawn-from-a-command :same ,exited "1|3|")
+           ;; Respawned by a hook, which leaves no mark. The other command gives
+           ;; the first away and the process ID the second; for the others the
+           ;; owned process shows that the pane's exit, or the lack of one, is
+           ;; not its own.
+           ("exited, from a hook"
+            ,ends-with-its-terminal respawn-from-a-hook :other ,exited "1|3|")
+           ("live, from a hook, with the same command and the owned program alive"
+            ,outlives-its-terminal respawn-from-a-hook :same ,live "0||pid")
+           ("exited, from a hook, with the same command and the owned program alive"
+            ,outlives-its-terminal respawn-from-a-hook :same ,exited "1|3|")
+           ("live without a terminal, from a hook, with the same command"
+            ,ends-with-its-terminal respawn-from-a-hook :same ,terminal-closed "0||"))
     do (with-tmux-fixture (fixture)
          (with-owned-program-client (client fixture)
-           (let* ((owner (libtmux:start-program client owned))
+           (let* ((started (format nil "~Astarted" (namestring (fixture-directory fixture))))
+                  (owner (libtmux:start-program
+                          client
+                          (list "/bin/sh" "-c"
+                                (ecase command
+                                  (:other owned)
+                                  (:same (format nil "if mkdir \"$0\"; then ~A; else ~A; fi"
+                                                 owned replacement)))
+                                started)))
                   (process (slot-value owner 'libtmux.internal::process))
                   (pane (libtmux:id (libtmux:program-pane owner))))
-             (when (eq owned outlives-its-terminal) (release-until-ready client owner))
-             (apply respawn fixture pane replacement)
+             (release-until-ready client owner)
+             (apply respawn fixture pane
+                    (ecase command (:other (list "/bin/sh" "-c" replacement)) (:same nil)))
              (await-pane-row fixture pane
                              (if (libtmux.internal::version-at-least-p
                                   (libtmux:tmux-version client) "3.8")

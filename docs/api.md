@@ -1827,8 +1827,8 @@ Signals STALE-TARGET or an operational condition; never retries the restart.
 `(result-exit-status result)`
 
 Return the program's exit status, or NIL when a signal ended it. No I/O.
-On tmux 3.8 or newer it can be a second process's when a hook respawned the
-pane after the program had exited; see PROGRAM-REPLACED.
+On tmux 3.8 or newer it can be a second process's when a hook restarted the same
+command after the program had exited; see PROGRAM-REPLACED.
 
 See also: [program-replaced](#program-replaced-type), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
@@ -1869,8 +1869,8 @@ See also: [result-output](#result-output-function), [wait-program](#wait-program
 Return the number of the signal that ended the program, or NIL. No I/O.
 NIL means the program exited. The value is always an integer: 15 after
 TERMINATE-PROGRAM's :TERM and 9 after its :KILL. On tmux 3.8 or newer it can
-be a second process's when a hook respawned the pane after the program had
-exited; see PROGRAM-REPLACED.
+be a second process's when a hook restarted the same command after the program
+had exited; see PROGRAM-REPLACED.
 
 See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [terminate-program](#terminate-program-function).
 
@@ -1923,7 +1923,7 @@ exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
 carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
 in PROGRAM-CLEANUP-FAILURES.
 On tmux 3.8 or newer the exit and output can be a second process's when a hook
-respawned the pane after the program had exited; see PROGRAM-REPLACED.
+restarted the same command after the program had exited; see PROGRAM-REPLACED.
 
 See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [start-program](#start-program-function), [with-program](#with-program-function).
 
@@ -2698,8 +2698,8 @@ program exits right after writing; the exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
 processes have exited. One respawn escapes that on tmux 3.8 or newer: when a
-hook respawned the pane after the program had exited, the exit and output
-returned can be the second process's. PROGRAM-REPLACED says when.
+hook restarted the same command after the program had exited, the exit and
+output returned can be the second process's. PROGRAM-REPLACED says when.
 
 TIMEOUT, by default the client's 30 seconds or what OPEN-CLIENT was given,
 bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
@@ -3409,14 +3409,16 @@ ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
 that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
 owned program if it outlived its pane. ERROR-PROGRAM keeps the owner.
 
-Tmux 3.7 names the process a pane last started, which shows every respawn. From
-3.8 a pane whose terminal is closed names none, so START-PROGRAM sets a hook on
-its pane that marks a respawn. Tmux runs no hook for a respawn that is itself a
-hook's command, such as respawn-pane in pane-died, and runs hooks late while
-one waits for a foreground run-shell. A replacement made then is taken for the
-program in two cases: both have exited, so WAIT-PROGRAM returns the second
-one's exit; or the program still runs and the pane has no terminal, because the
-second closed it or respawn-pane -E emptied the pane.
+A respawn with another command always shows. So does every respawn on tmux 3.7,
+which names the process a pane last started. From 3.8 a pane whose terminal is
+closed names none, so START-PROGRAM sets a hook on its pane that marks a
+respawn. Tmux runs no hook for a respawn that is itself a hook's command, such
+as respawn-pane in pane-died, and runs hooks late while one waits for a
+foreground run-shell. If such a respawn also keeps the program's command, as
+respawn-pane does when it is given none, the second process is taken for the
+program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
+exit; or the program still runs and the pane has no terminal, because the second
+closed it or respawn-pane -E emptied the pane.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
 
@@ -3435,8 +3437,8 @@ and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
 is part of it. Nothing says whether tmux had dropped older lines. Readers return
 owned values without I/O.
-On tmux 3.8 or newer all of it can be a second process's when a hook respawned
-the pane after the program had exited; see PROGRAM-REPLACED.
+On tmux 3.8 or newer all of it can be a second process's when a hook restarted
+the same command after the program had exited; see PROGRAM-REPLACED.
 
 See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 

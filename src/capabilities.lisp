@@ -17,7 +17,7 @@
      :apis ("libtmux:start-program" "libtmux:wait-program" "libtmux:terminate-program"
             "libtmux:close-program" "libtmux:run-program" "libtmux:with-program")
      :commands ((:name "new-session" :flags ("-d" "-F" "-P" "-s"))
-                (:name "set-option" :flags ("-p"))
+                (:name "set-option" :flags ("-F" "-p"))
                 (:name "respawn-pane" :flags ("-k"))
                 (:name "set-hook" :flags ("-p"))
                 (:name "display-message" :flags ("-p"))

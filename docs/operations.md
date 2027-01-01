@@ -618,18 +618,21 @@ Full program (ASDF loading, entry point):
   reporting that process. `close-program` then leaves the pane and signals
   `program-cleanup-failed` with `program-replaced` as its cause; remove the
   pane with `kill-pane` to end that process, and close again.
-- On tmux 3.7 the pane's process ID shows every respawn. tmux 3.8 and newer
+- A respawn with another command always shows, and on tmux 3.7 the pane's
+  process ID shows every respawn. tmux 3.8 and newer
   [print none once the pane's terminal is closed](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585),
   so there the start also sets a `pane-created` hook on its pane, which marks a
   respawn. For that pane it takes the place of a global `pane-created` hook.
-- One respawn escapes that mark on tmux 3.8 and newer. tmux runs no hook for a
-  respawn that is itself a hook's command, such as `respawn-pane` in
+- One respawn escapes these checks on tmux 3.8 and newer. tmux runs no hook for
+  a respawn that is itself a hook's command, such as `respawn-pane` in
   `pane-died`, and runs hooks late while one waits for a foreground
-  `run-shell`. Such a replacement is taken for the program when both have
-  exited, and `wait-program` and `run-program` then return the replacement's
-  exit status or signal. It is also taken for the program when the program
-  still runs and the pane has no terminal, because the replacement closed it
-  or `respawn-pane -E` emptied the pane; `close-program` then removes the pane.
+  `run-shell`. If such a respawn also keeps the program's command, as
+  `respawn-pane` does when it is given none, the second process is taken for
+  the program when both have exited, and `wait-program` and `run-program` then
+  return its exit status or signal. It is also taken for the program when the
+  program still runs and the pane has no terminal, because the second process
+  closed it or `respawn-pane -E` emptied the pane; `close-program` then removes
+  the pane.
 - A hook of the user's that fails or prints does not fail an owned program:
   the step is done once tmux has run it, although tmux then exits 1. Text that
   an `after-capture-pane` hook prints ends up in `result-output`.
