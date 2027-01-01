@@ -150,11 +150,11 @@
   ;; One that stays silent is ended, and so is one that stays longer than allowed.
   (let* ((directory (sb-posix:mkdtemp "/tmp/libtmux-lisp-left-XXXXXX"))
          (caller sb-thread:*current-thread*)
-         (descriptors (length (directory "/proc/self/fdinfo/*"))))
+         (descriptors (length (directory "/proc/self/fdinfo/*")))
+         (process nil))
     (labels ((file (name) (format nil "~A/~A" directory name))
              (leave (script timeout &optional (seconds 30))
-               (let* ((process nil)
-                      (libtmux.internal::*left-child-seconds* seconds)
+               (let* ((libtmux.internal::*left-child-seconds* seconds)
                       (libtmux.internal::*process-started-hook*
                         (lambda (started) (setf process started)))
                       (outcome (catch 'left
@@ -206,7 +206,9 @@
                                  :key #'sb-thread:thread-name :test #'equal)))
                (sb-thread:terminate-thread thread)
                (sb-thread:join-thread thread :default nil :timeout 10)
-               (is (not (sb-thread:thread-alive-p thread)))))
+               (is (not (sb-thread:thread-alive-p thread))))
+             (is-true (uiop:process-alive-p process))
+             (sb-posix:kill (- (uiop:process-info-pid process)) sb-posix:sigkill))
         (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
                                     :validate t :if-does-not-exist :ignore)))))
 

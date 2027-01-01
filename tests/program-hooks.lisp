@@ -168,7 +168,11 @@ Before tmux 3.8 its server exits at that moment if the client that waited is gon
             (is (uiop:string-suffix-p (remove #\Return (uiop:read-file-string log))
                                       (format nil "~%19999~%20000~%"))))
           ;; One that never reads does not cost the exit.
-          (let ((result (wait-beside-pipe "exec sleep 20" 4)))
+          (let ((result (wait-beside-pipe
+                         (format nil "echo $$ >~A.pid; exec sleep 20" log) 4)))
             (when result
               (is (eql 7 (libtmux:result-exit-status result)))
-              (is (libtmux:result-output-partial-p result)))))))))
+              (is (libtmux:result-output-partial-p result)))
+            (sb-posix:kill (parse-integer
+                            (uiop:read-file-line (concatenate 'string log ".pid")))
+                           sb-posix:sigkill)))))))
