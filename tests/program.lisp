@@ -312,13 +312,34 @@ so a program whose output a test asserts holds on until the test has seen it."
                              '(#\Newline)
                              (fixture-ok fixture "display-message" "-p" "-t" pane name))))
                      (handler-case
-                         (is (eql 7 (libtmux:result-exit-status
-                                     (libtmux:wait-program owner :timeout 5
-                                                                 :history-lines 10))))
+                         (let ((result (libtmux:wait-program owner :timeout 5 :history-lines 10)))
+                           (is (eql 7 (libtmux:result-exit-status result)))
+                           (when (string= "0" (flag "#{pane_dead}"))
+                             (is (libtmux:result-output-partial-p result))))
                        (libtmux:deadline-exceeded (condition)
                          (fail "The wait ran into its deadline with the exit status ~A known: ~A"
                                (flag "#{pane_dead_status}") condition)
                          (return))))))))))
+
+(test owned-program-output-is-partial-only-when-a-second-look-finds-it-so
+  ;; Tmux has the exit of a program before it has read the rest of its output.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'edited-reply-transport)))
+        (setf (slot-value client 'libtmux::transport) transport)
+        (flet ((partial-p (looks)
+                 (setf (edit transport)
+                       (lambda (step text)
+                         (let ((at (search "|1|7||1|" text)))
+                           (if (and at (string= step "display-message") (<= 0 (decf looks)))
+                               (replace text "|0|7||1|" :start1 at)
+                               text))))
+                 (let ((result (libtmux:run-program client '("/bin/sh" "-c" "exit 7"))))
+                   (is (eql 7 (libtmux:result-exit-status result)))
+                   (libtmux:result-output-partial-p result))))
+          (is (not (partial-p 0)))
+          (is (not (partial-p 1)))
+          (is (partial-p 2)))))))
 
 (test (owned-program-ignores-a-hook-that-fails-and-prints
        :suite program-actors-integration)

@@ -58,6 +58,7 @@ See docs/index.md for the tutorial, API reference and current capability limits.
 [result-exit-status](#result-exit-status-function)
 [result-output](#result-output-function)
 [result-output-bytes](#result-output-bytes-function)
+[result-output-partial-p](#result-output-partial-p-function)
 [result-signal](#result-signal-function)
 [run-program](#run-program-function)
 [start-program](#start-program-function)
@@ -1866,6 +1867,23 @@ See also: [result-output](#result-output-function), [wait-program](#wait-program
 
 [Source](../src/program.lisp)
 
+<a id="result-output-partial-p-function"></a>
+
+### result-output-partial-p
+
+`(result-output-partial-p result)`
+
+Return true when RESULT's output is known to lack something or may do so. No I/O.
+That is so when tmux had not finished with the program's terminal as the output
+was read: a child still held it, or output was left to read. It is so as well in
+an ERROR-RESULT, whose output was not read. NIL is no promise that nothing is
+missing: a program that exits right after writing can lose its last lines, and
+tmux drops lines above its history-limit, both without a sign.
+
+See also: [result-output](#result-output-function), [wait-program](#wait-program-function).
+
+[Source](../src/program.lisp)
+
 <a id="result-signal-function"></a>
 
 ### result-signal
@@ -2713,8 +2731,9 @@ bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
 the exit status or signal. A program that exits at once is still reported,
 because the pane outlives it. So is one whose child still holds the terminal or
-writes to it without a pause: the wait looks once more after 50 milliseconds and
-then returns. The end of the output can be missing when the program exits right
+writes to it without a pause: the wait looks once more after 50 milliseconds,
+and RESULT-OUTPUT-PARTIAL-P is true when tmux had still not finished with the
+terminal. The end of the output can be missing when the program exits right
 after writing; the exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
@@ -2737,7 +2756,7 @@ read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose ERROR-RESULT
 keeps the exit status or signal. The first completed wait fixes the result;
 later calls return it without I/O.
 
-See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output-partial-p](#result-output-partial-p-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
 
 [Source](../src/program.lisp)
 
@@ -3461,13 +3480,14 @@ Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
-is part of it. Nothing says whether tmux had dropped older lines. Readers return
-owned values without I/O.
+is part of it. RESULT-OUTPUT-PARTIAL-P says when its end may be missing; nothing
+says whether tmux had dropped older lines. Readers return owned values without
+I/O.
 On tmux 3.8 or newer all of it can be a second process's, when another actor
 restarted the same command after the program had exited and tmux left no sign of
 it; see PROGRAM-REPLACED.
 
-See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
+See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output-partial-p](#result-output-partial-p-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [wait-program](#wait-program-function).
 
 [Source](../src/program.lisp)
 

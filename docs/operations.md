@@ -566,7 +566,9 @@ Full program (ASDF loading, entry point):
   says whether tmux had dropped older lines, which a resize or another
   client's `clear-history` can do as well.
 - The exit is returned as soon as tmux has it, also when a child of the
-  program still holds the terminal or writes to it without a pause.
+  program still holds the terminal or writes to it without a pause. If tmux
+  has not finished with the terminal 50 milliseconds later,
+  `result-output-partial-p` is true: the end of the output may be missing.
 - Output over `:output-limit` signals `program-output-limit-exceeded` once the
   exit is known. Its `error-result` keeps the exit status or signal, with
   empty output. After `wait-program` the owner stays open for a read with

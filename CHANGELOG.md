@@ -71,7 +71,8 @@
     restarts the same command, or another client does while a slow hook holds
     up the others, the second exit can still be taken for the program's.
   - A wait ends with the program, also when a child keeps its terminal open or
-    writes to it without a pause.
+    writes to it without a pause. `result-output-partial-p` then says that the
+    end of the output may be missing.
   - A step names one pane and lists no other, so what other clients change does
     not disturb it. One that tmux cut short under load is repeated until the
     call's deadline, and the program is started once. A start that cannot remove

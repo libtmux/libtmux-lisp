@@ -56,19 +56,22 @@ LIBTMUX:WAIT-PROGRAM, LIBTMUX:CLOSE-PROGRAM, LIBTMUX:PROGRAM-REPLACED."))
 (defclass libtmux:program-result ()
   ((exit-status :initarg :exit-status)
    (signal :initarg :signal)
-   (output :initarg :output))
+   (output :initarg :output)
+   (partial :initarg :partial))
   (:documentation "How an owned program ended and what its pane showed then.
 Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
-is part of it. Nothing says whether tmux had dropped older lines. Readers return
-owned values without I/O.
+is part of it. RESULT-OUTPUT-PARTIAL-P says when its end may be missing; nothing
+says whether tmux had dropped older lines. Readers return owned values without
+I/O.
 On tmux 3.8 or newer all of it can be a second process's, when another actor
 restarted the same command after the program had exited and tmux left no sign of
 it; see PROGRAM-REPLACED.
 See also: LIBTMUX:WAIT-PROGRAM, LIBTMUX:RESULT-EXIT-STATUS,
-LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT, LIBTMUX:PROGRAM-REPLACED."))
+LIBTMUX:RESULT-SIGNAL, LIBTMUX:RESULT-OUTPUT, LIBTMUX:RESULT-OUTPUT-PARTIAL-P,
+LIBTMUX:PROGRAM-REPLACED."))
 
 (defmethod print-object ((program libtmux:program) stream)
   (print-unreadable-object (program stream :type t :identity t)
@@ -742,7 +745,7 @@ deadline keeps its own type."
 
 (defun await-program-exit (program token deadline output-limit)
   "Read the retained pane until tmux reports how its process ended.
-Return the exit status and the signal.
+Return the exit status, the signal and whether output may still be missing.
 Tmux can close the terminal before it reaps the process, so a dead pane without
 a status or signal is not finished. A status or signal is final even in a pane
 that is not dead. Output was then left to read, which tmux has done by a second
@@ -756,10 +759,10 @@ reads; see PROGRAM-READ-DEADLINE."
              (read-status ()
                (program-status program (step-limits nil (program-read-deadline program)
                                                     output-limit)))
-             (look-again (pause)
+             (finished-p (pause)
                (when (funcall pause 1/20) (cancelled))
                ;; The exit is known by now, whatever becomes of this read.
-               (handler-case (read-status) (libtmux:libtmux-error () nil))))
+               (handler-case (values (read-status)) (libtmux:libtmux-error () nil))))
       (call-with-pause
        token
        (lambda (pause)
@@ -768,8 +771,7 @@ reads; see PROGRAM-READ-DEADLINE."
                   (multiple-value-bind (dead status signal)
                       (call-repeating-steps client pause deadline #'read-status)
                     (when (or status signal)
-                      (unless dead (look-again pause))
-                      (return (values status signal))))
+                      (return (values status signal (not (or dead (finished-p pause)))))))
                   (let ((remaining (- deadline (monotonic-seconds))))
                     (unless (plusp remaining)
                       (error 'libtmux:deadline-exceeded :client client
@@ -827,16 +829,18 @@ reads; see PROGRAM-READ-DEADLINE."
 (defun read-program-result (program token deadline exit history-lines output-limit)
   "Capture the output of a program that ended with EXIT, AWAIT-PROGRAM-EXIT's values.
 A failure that leaves no output to read keeps EXIT in its ERROR-RESULT."
-  (flet ((result (output)
+  (flet ((result (output partial)
            (make-instance 'libtmux:program-result
-                          :exit-status (first exit) :signal (second exit) :output output)))
+                          :exit-status (first exit) :signal (second exit)
+                          :output output :partial partial)))
     (flet ((fail (type condition message)
              (error type :program program :cause condition
-                         :result (result (make-array 0 :element-type '(unsigned-byte 8)))
+                         :result (result (make-array 0 :element-type '(unsigned-byte 8)) t)
                          :client (slot-value program 'client)
                          :outcome (libtmux:error-outcome condition) :message message)))
       (handler-case (result (capture-program-output
-                             program token deadline history-lines output-limit))
+                             program token deadline history-lines output-limit)
+                            (third exit))
         (libtmux:output-limit-exceeded (condition)
           (fail 'libtmux:program-output-limit-exceeded condition
                 (format nil "The program exited, but its output exceeds ~D bytes"
@@ -1025,6 +1029,16 @@ UTF-8 signals DECODING-ERROR; use RESULT-OUTPUT-BYTES to keep the bytes.
 See also: RESULT-OUTPUT-BYTES, WAIT-PROGRAM."
   (libtmux.internal::strict-text (slot-value result 'libtmux.internal::output)))
 
+(defun result-output-partial-p (result)
+  "Return true when RESULT's output is known to lack something or may do so. No I/O.
+That is so when tmux had not finished with the program's terminal as the output
+was read: a child still held it, or output was left to read. It is so as well in
+an ERROR-RESULT, whose output was not read. NIL is no promise that nothing is
+missing: a program that exits right after writing can lose its last lines, and
+tmux drops lines above its history-limit, both without a sign.
+See also: RESULT-OUTPUT, WAIT-PROGRAM."
+  (slot-value result 'libtmux.internal::partial))
+
 (defun start-program (client argv &key cwd environment width height
                                     cancel-token timeout output-limit)
   "Start ARGV in a new detached session of its own and return its PROGRAM owner.
@@ -1081,8 +1095,9 @@ bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
 the exit status or signal. A program that exits at once is still reported,
 because the pane outlives it. So is one whose child still holds the terminal or
-writes to it without a pause: the wait looks once more after 50 milliseconds and
-then returns. The end of the output can be missing when the program exits right
+writes to it without a pause: the wait looks once more after 50 milliseconds,
+and RESULT-OUTPUT-PARTIAL-P is true when tmux had still not finished with the
+terminal. The end of the output can be missing when the program exits right
 after writing; the exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
@@ -1104,8 +1119,8 @@ disappeared or a daemon that exited signals STALE-TARGET; once the exit has been
 read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose ERROR-RESULT
 keeps the exit status or signal. The first completed wait fixes the result;
 later calls return it without I/O.
-See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT, TERMINATE-PROGRAM,
-PROGRAM-REPLACED."
+See also: RESULT-EXIT-STATUS, RESULT-SIGNAL, RESULT-OUTPUT,
+RESULT-OUTPUT-PARTIAL-P, TERMINATE-PROGRAM, PROGRAM-REPLACED."
   (check-type program program)
   (check-type cancel-token (or null cancellation-token))
   (let ((libtmux.internal::*hook-failures-accepted* t))
