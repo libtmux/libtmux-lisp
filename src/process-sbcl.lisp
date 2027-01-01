@@ -18,6 +18,11 @@
 Such a child is not signalled. A thread reads what it prints until it ends. The
 command's own effect must be safe to come after the caller has gone on.")
 
+(defvar *child-patience* nil
+  "NIL, or the seconds after which a child is left to run on, silent or not.
+They count from the release of the child, so that a slow start of its process does
+not use them up. For a command that may as well have its effect later.")
+
 (defun byte-buffer ()
   (make-array 4096 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
 
@@ -37,7 +42,7 @@ command's own effect must be safe to come after the caller has gone on.")
   (output-fds (make-array 2 :initial-element nil))
   (buffers (vector (byte-buffer) (byte-buffer)))
   (control (byte-buffer)) (scratch (make-array 65536 :element-type '(unsigned-byte 8)))
-  (total 0) ready released terminal code reason exec-failed
+  (total 0) ready released leave-at terminal code reason exec-failed
   kill-at final-at drain-at killed group-cleaned cleanup-failures)
 
 (defun owned-process-environment (environment)
@@ -120,10 +125,10 @@ size guarantee. This validates data, not executable trust."
 (defun job-may-be-left-p (job)
   "True when JOB's child can run on by itself: it has begun to answer.
 One that has printed nothing may not have sent its command yet, and would then do
-it at a moment the caller no longer expects."
+it at a moment the caller no longer expects, unless *CHILD-PATIENCE* allows that."
   (and *left-child-seconds* (process-job-released job) (process-job-pidfd job)
        (not (process-job-terminal job)) (not (process-job-killed job))
-       (plusp (process-job-total job))))
+       (or (process-job-leave-at job) (plusp (process-job-total job)))))
 
 (defun unlink-if-present (path)
   (handler-case (sb-posix:unlink path)
@@ -243,6 +248,8 @@ it at a moment the caller no longer expects."
   (when (and (zerop (length (process-job-input job)))
              (not (process-job-keep-input-open job)))
     (close-job-input job))
+  (when *child-patience*
+    (setf (process-job-leave-at job) (+ (monotonic-seconds) *child-patience*)))
   (when *process-started-hook* (funcall *process-started-hook* (process-job-process job))))
 
 (defun read-job (job which fd)
@@ -315,7 +322,9 @@ POLL-DEADLINE wakes the owner without treating that soft timer as process failur
        (let ((now (monotonic-seconds)))
          (unless (process-job-final-at job)
            (cond ((libtmux:cancelled-p (process-job-token job)) (stop-job job :cancelled))
-                 ((and (process-job-deadline job) (>= now (process-job-deadline job)))
+                 ((or (and (process-job-deadline job) (>= now (process-job-deadline job)))
+                      (and (process-job-leave-at job) (not (process-job-terminal job))
+                           (>= now (process-job-leave-at job))))
                   (stop-job job :deadline))
                  ((and (process-job-terminal job) (job-reads-open-p job)
                        (process-job-drain-at job) (>= now (process-job-drain-at job)))
@@ -348,7 +357,9 @@ POLL-DEADLINE wakes the owner without treating that soft timer as process failur
                                     (list (and (not (process-job-killed job)) (process-job-kill-at job))
                                           (or (process-job-final-at job) (process-job-deadline job)))
                                     (list (process-job-deadline job) (process-job-poll-deadline job)
-                                          (process-job-drain-at job)))))
+                                          (process-job-drain-at job)
+                                          (and (not (process-job-terminal job))
+                                               (process-job-leave-at job))))))
                 (wait (and bounds (max 0 (- (apply #'min bounds) (monotonic-seconds))))))
            (dolist (ready (poll-owned entries wait))
              (case ready
@@ -430,6 +441,7 @@ A child still there after *LEFT-CHILD-SECONDS* is ended like any other."
           (process-job-registered rest) nil
           (process-job-deadline rest) (+ (monotonic-seconds) *left-child-seconds*)
           (process-job-poll-deadline rest) nil
+          (process-job-leave-at rest) nil
           (process-job-cap rest) most-positive-fixnum
           (process-job-buffers rest) (vector (byte-buffer) (byte-buffer))
           (process-job-scratch rest) (make-array 65536 :element-type '(unsigned-byte 8))

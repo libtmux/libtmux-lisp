@@ -214,6 +214,28 @@
         (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
                                     :validate t :if-does-not-exist :ignore)))))
 
+(test child-left-in-silence-runs-on
+  ;; A command that may as well come later is never stopped. The patience with it
+  ;; does not include the time that its process took to start.
+  (let* ((directory (sb-posix:mkdtemp "/tmp/libtmux-lisp-left-XXXXXX"))
+         (done (format nil "~A/done" directory)))
+    (unwind-protect
+         (flet ((leave (script patience delay)
+                  (let ((libtmux.internal::*left-child-seconds* 30)
+                        (libtmux.internal::*child-patience* patience)
+                        (libtmux.internal::*before-dispatch-hook*
+                          (lambda (job) (declare (ignore job)) (sleep delay))))
+                    (libtmux:outcome-reason
+                     (libtmux.internal::run-process
+                      (list "/bin/sh" "-c" script "sh" directory) :timeout 30)))))
+           (is (eq :deadline (leave "sleep 3; touch $1/done" 1/2 0)))
+           (is (null (probe-file done)))
+           (is-true (await-left-children))
+           (is-true (probe-file done))
+           (is (null (leave "exit 0" 5 6))))
+      (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
+                                  :validate t :if-does-not-exist :ignore))))
+
 (test cleanup-is-not-cut-short-by-the-callers-deadline
   ;; SBCL checks it at each lock and semaphore. This one has passed already.
   (flet ((pause ()
