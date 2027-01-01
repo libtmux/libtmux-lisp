@@ -1392,6 +1392,18 @@ so a program whose output a test asserts holds on until the test has seen it."
                     (libtmux:run-program client (list program)
                                          :environment '(("libtmux.name" . "5"))))))))))
 
+(test owned-program-is-found-on-the-path-it-is-given
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((path (format nil "~A:/usr/bin:/bin"
+                          (string-right-trim "/" (namestring (fixture-directory fixture))))))
+        (write-script fixture "owned-tool"
+                      (format nil "#!/bin/sh~%[ \"$PATH\" = '~A' ] && exit 5~%" path))
+        (loop for argv in '(("owned-tool" "argument") ("owned-tool"))
+              do (is (eql 5 (libtmux:result-exit-status
+                             (libtmux:run-program
+                              client argv :environment (list (cons "PATH" path)))))))))))
+
 (test owned-program-reports-a-pane-that-is-gone
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)

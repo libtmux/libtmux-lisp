@@ -2446,7 +2446,9 @@ them for tmux's default size.
 
 ENVIRONMENT is a list or vector of (name . value) string pairs, which the
 program gets on top of the daemon's environment. Tmux sets some names itself,
-such as SHELL and TMUX_PANE.
+such as SHELL and TMUX_PANE. The program's PATH is the one in ENVIRONMENT, or
+else this Lisp process's and not the daemon's; an executable without a slash is
+looked up there.
 
 The session gets a unique name and holds a placeholder until the pane is set to
 outlive its process; then the program replaces the placeholder. From tmux 3.8

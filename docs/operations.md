@@ -552,6 +552,10 @@ Full program (ASDF loading, entry point):
   tmux overrides a few, such as `SHELL` and `TMUX_PANE`. Each pair is a
   `-e NAME=VALUE` argument of a short-lived `tmux` process, which other local
   users can read in the process list.
+- `PATH` is the exception: tmux gives the program the `PATH`
+  [of the client that asks for it](https://github.com/tmux/tmux/blob/3.8/spawn.c#L413-L424),
+  not the daemon's. That is the `PATH` in `:environment`, or else the Lisp
+  process's own. An executable without a slash is looked up there.
 - Arguments are argv, as in creation: no shell reads them. The tmux command
   that carries them, the directory and the environment must fit 16,000 bytes
   with its quoting; a larger one signals `invalid-argument` before a session

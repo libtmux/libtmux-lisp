@@ -565,15 +565,22 @@ own: commands that fit here fit the pane it gets."
                                      id (program-owned-expression program t))))
                       (rest commands)))))
 
+(defun environment-path (environment)
+  "Return the PATH that ENVIRONMENT, a list or vector of pairs, sets last, or NIL."
+  (cdr (find "PATH" (finite-vector environment "Environment")
+             :key #'car :test #'string= :from-end t)))
+
 (defun process-id (digits)
   (and (plusp (length digits)) (every #'digit-char-p digits) (parse-integer digits)))
 
 (defun spawn-program (program argv cwd environment limits)
   "Replace the placeholder with ARGV; return the new process's ID, or NIL if unknown.
 Tmux records the ID in the command list that starts the process, so the ID is
-that process's even when it exits at once or another actor respawns the pane."
+that process's even when it exits at once or another actor respawns the pane.
+Tmux gives the program the PATH of the client that asks for it, above any other."
   (let* ((id (slot-value program 'id))
-         (commands (spawn-commands program id argv cwd environment)))
+         (commands (spawn-commands program id argv cwd environment))
+         (*command-path* (environment-path environment)))
     (handler-case
         (process-id
          (first (first (read-program-replies
@@ -1050,7 +1057,9 @@ them for tmux's default size.
 
 ENVIRONMENT is a list or vector of (name . value) string pairs, which the
 program gets on top of the daemon's environment. Tmux sets some names itself,
-such as SHELL and TMUX_PANE.
+such as SHELL and TMUX_PANE. The program's PATH is the one in ENVIRONMENT, or
+else this Lisp process's and not the daemon's; an executable without a slash is
+looked up there.
 
 The session gets a unique name and holds a placeholder until the pane is set to
 outlive its process; then the program replaces the placeholder. From tmux 3.8

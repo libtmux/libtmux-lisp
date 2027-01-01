@@ -139,15 +139,20 @@ RELEASE waits until RELEASE has returned."
          path)))
     path))
 
+(defvar *command-path* nil
+  "The PATH each tmux client gets, or NIL for this process's own.")
+
 (defun process-environment ()
   (append '("LC_ALL=C.UTF-8" "SHLVL=0")
+          (when *command-path* (list (concatenate 'string "PATH=" *command-path*)))
           (remove-if
          (lambda (entry)
            (some (lambda (prefix)
                    (and (<= (length prefix) (length entry))
                         (string= prefix entry :end2 (length prefix))))
-                 '("TMUX=" "TMUX_PANE=" "LC_ALL=" "SHLVL="
-                   "BASH_COMPAT=" "BASH_XTRACEFD=")))
+                 (list* "TMUX=" "TMUX_PANE=" "LC_ALL=" "SHLVL="
+                        "BASH_COMPAT=" "BASH_XTRACEFD="
+                        (when *command-path* '("PATH=")))))
          (sb-ext:posix-environ))))
 
 (sb-alien:define-alien-type poll-entry

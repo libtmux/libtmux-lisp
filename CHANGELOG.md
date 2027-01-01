@@ -77,6 +77,8 @@
     not disturb it. One that tmux cut short under load is repeated until the
     call's deadline, and the program is started once. A start that cannot remove
     its pane names the session that remains.
+  - A `PATH` in `:environment` reaches the program, and an executable without a
+    slash is looked up there. Without it both use the Lisp process's `PATH`.
   - `terminate-program` signals through a process descriptor. It takes only
     `:signal`, runs from any thread and reaches a program that closed its
     terminal or outlived its pane.
