@@ -1617,6 +1617,18 @@ so a program whose output a test asserts holds on until the test has seen it."
                     (libtmux:run-program client (list program)
                                          :environment '(("libtmux.name" . "5"))))))))))
 
+(test owned-program-start-keeps-the-callers-own-error
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (setf (slot-value client 'libtmux::transport)
+            (make-instance 'before-command-transport :text "respawn-pane"
+                           :action (lambda ()
+                                     (sb-thread:interrupt-thread
+                                      sb-thread:*current-thread*
+                                      (lambda () (error 'arithmetic-error))))))
+      (signals arithmetic-error (libtmux:start-program client '("/bin/sleep" "1000")))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
 (test owned-program-is-found-on-the-path-it-is-given
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)

@@ -726,10 +726,12 @@ Return the outcome. A reply that tmux cut leaves the ID unknown."
 (defun signal-start-failure (program condition)
   "Signal CONDITION, which ended PROGRAM's start after its session could exist.
 With the pane removed there is no owner to hand over, so a cancellation or
-deadline keeps its own type."
+deadline keeps its own type, and so does an error that the caller's own interrupt
+signalled."
   (let ((closed (eq :closed (libtmux:program-state program))))
     (if (and closed
-             (typep condition '(or libtmux:command-cancelled libtmux:deadline-exceeded)))
+             (typep condition '(or libtmux:command-cancelled libtmux:deadline-exceeded
+                                (not libtmux:libtmux-error))))
         (error condition)
         (error 'libtmux:program-start-failed
                :program program :cause condition :client (slot-value program 'client)
