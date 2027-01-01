@@ -64,6 +64,7 @@
     respawned signals `program-replaced`. On tmux 3.8 or newer, when a hook
     restarts the same command, the second exit can still be taken for the
     program's.
+  - A wait ends with the program, also when a child keeps its terminal open.
   - A listing that tmux cut short under load is read again until the call's
     deadline, and no command that changes something is sent twice. A start that
     cannot remove its pane names the session that remains.

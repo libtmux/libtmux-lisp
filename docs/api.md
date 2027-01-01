@@ -2699,8 +2699,10 @@ screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
 the exit status or signal. A program that exits at once is still reported,
-because the pane outlives it. The end of the output can be missing when the
-program exits right after writing; the exit status and signal are exact.
+because the pane outlives it. So is one whose child still holds the terminal:
+the wait gives tmux up to a second to draw the output and then returns. The end
+of the output can be missing when the program exits right after writing; the
+exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
 processes have exited. One respawn escapes that on tmux 3.8 or newer: when a

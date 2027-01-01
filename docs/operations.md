@@ -663,6 +663,9 @@ Full program (ASDF loading, entry point):
   from the respawn by a hook described above. A
   program whose last lines matter should stay alive until they are read, or
   write them to a file.
+- A background child that outlives the program does not hold up the wait, also
+  while it keeps the terminal open and writes to it. What the child writes after
+  the wait returned is not in the output.
 
 ## Buffers
 

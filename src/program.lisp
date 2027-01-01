@@ -633,24 +633,39 @@ that process's even when it exits at once or another actor respawns the pane."
 (defun await-program-exit (program token deadline output-limit)
   "Read the retained pane until tmux reports how its process ended.
 Tmux can close the terminal before it reaps the process, so a dead pane without
-a status or signal is not finished. Waits between reads grow to one second.
-DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
+a status or signal is not finished. A status or signal is final even in a pane
+that is not dead: output was left to read, or a child still holds the terminal.
+Tmux then gets up to a second to draw that output. Waits between reads grow to
+one second. DEADLINE and TOKEN end the wait between reads; see
+PROGRAM-READ-DEADLINE."
   (let ((client (slot-value program 'client)))
-    (flet ((cancelled ()
-             (error 'libtmux:command-cancelled :client client
-                    :message "The wait for the program was cancelled")))
+    (labels ((cancelled ()
+               (error 'libtmux:command-cancelled :client client
+                      :message "The wait for the program was cancelled"))
+             (read-status (pause deadline)
+               (call-repeating-reads
+                client pause deadline
+                (lambda ()
+                  (program-status program nil (program-read-deadline program)
+                                  output-limit))))
+             (let-output-drain (pause)
+               ;; The exit is known by now, whatever becomes of these reads.
+               (let ((end (min deadline (+ (monotonic-seconds) 1))))
+                 (when (handler-case
+                           (loop until (or (>= (monotonic-seconds) end)
+                                           (read-status pause end))
+                                 thereis (funcall pause 1/20))
+                         (libtmux:command-cancelled () t)
+                         (libtmux:libtmux-error () nil))
+                   (cancelled)))))
       (call-with-pause
        token
        (lambda (pause)
          (loop for interval = 1/50 then (min 1 (* 2 interval))
                do (when (and token (libtmux:cancelled-p token)) (cancelled))
-                  (multiple-value-bind (dead status signal)
-                      (call-repeating-reads
-                       client pause deadline
-                       (lambda ()
-                         (program-status program nil (program-read-deadline program)
-                                         output-limit)))
-                    (when (and dead (or status signal))
+                  (multiple-value-bind (dead status signal) (read-status pause deadline)
+                    (when (or status signal)
+                      (unless dead (let-output-drain pause))
                       (return (values status signal))))
                   (let ((remaining (- deadline (monotonic-seconds))))
                     (unless (plusp remaining)
@@ -920,8 +935,10 @@ screen and up to HISTORY-LINES lines above it. OUTPUT-LIMIT bounds each read in
 bytes; tmux's own history-limit bounds how many lines exist to read. Output
 over that bound signals PROGRAM-OUTPUT-LIMIT-EXCEEDED, whose ERROR-RESULT keeps
 the exit status or signal. A program that exits at once is still reported,
-because the pane outlives it. The end of the output can be missing when the
-program exits right after writing; the exit status and signal are exact.
+because the pane outlives it. So is one whose child still holds the terminal:
+the wait gives tmux up to a second to draw the output and then returns. The end
+of the output can be missing when the program exits right after writing; the
+exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
 processes have exited. One respawn escapes that on tmux 3.8 or newer: when a

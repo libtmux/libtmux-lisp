@@ -240,6 +240,26 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eq :exited (libtmux:program-state program)))
           (is (eq result (libtmux:wait-program program))))))))
 
+(test owned-program-exit-is-known-while-a-child-keeps-the-terminal
+  ;; Tmux keeps the pane open when output was left to read at the program's exit
+  ;; and a child holds the terminal. It has the exit status all the same. The
+  ;; child's own output leaves some nearly every time, so try twice.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (loop repeat 2
+            do (libtmux:with-program
+                   (owner client '("/bin/sh" "-c" "trap '' HUP; yes & sleep 0.2; exit 7"))
+                 (handler-case
+                     (is (eql 7 (libtmux:result-exit-status
+                                 (libtmux:wait-program owner :timeout 15 :history-lines 10))))
+                   (libtmux:deadline-exceeded (condition)
+                     (fail "The wait ran into its deadline with the pane at ~A: ~A"
+                           (fixture-ok fixture "display-message" "-p" "-t"
+                                       (libtmux:id (libtmux:program-pane owner))
+                                       "#{pane_dead}|#{pane_dead_status}")
+                           condition)
+                     (return))))))))
+
 (test (owned-program-ignores-a-hook-that-fails-and-prints
        :suite program-actors-integration)
   (with-tmux-fixture (fixture)
