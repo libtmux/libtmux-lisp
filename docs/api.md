@@ -3418,7 +3418,7 @@ foreground run-shell. If such a respawn also keeps the program's command, as
 respawn-pane does when it is given none, the second process is taken for the
 program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
 exit; or the program still runs and the pane has no terminal, because the second
-closed it or respawn-pane -E emptied the pane.
+closed it or, on tmux 3.8 but not from 3.8a, respawn-pane -E emptied the pane.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
 

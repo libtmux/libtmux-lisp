@@ -430,6 +430,29 @@ so a program whose output a test asserts holds on until the test has seen it."
         finally (unless (string= row actual)
                   (error "Pane ~A shows ~S, not ~S" pane actual row))))
 
+(defun check-pane-is-refused (fixture owner label)
+  "Check that wait and close refuse OWNER's pane and leave it; then end OWNER."
+  (let ((others (fixture-processes fixture)))
+    (handler-case
+        (fail "~A: the wait returned exit status ~A" label
+              (libtmux:result-exit-status (libtmux:wait-program owner :timeout 5)))
+      (libtmux:libtmux-error (condition)
+        (is (typep condition 'libtmux:program-replaced)
+            "~A: the wait signalled ~S" label (type-of condition))))
+    (handler-case (progn (libtmux:close-program owner)
+                         (fail "~A: the close removed the pane" label))
+      (libtmux:program-cleanup-failed (condition)
+        (is (eq owner (libtmux:error-program condition)))
+        (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
+    (is (equal others (fixture-processes fixture)) "~A: the panes changed" label)
+    (is (eq :running (libtmux:program-state owner))))
+  (libtmux:terminate-program owner :signal :kill)
+  ;; Once the pane is gone the owner closes.
+  (when (eq :running (libtmux:program-state owner))
+    (fixture-ok fixture "kill-pane" "-t" (libtmux:id (libtmux:program-pane owner)))
+    (libtmux:close-program owner)
+    (is (eq :closed (libtmux:program-state owner)))))
+
 (test (owned-program-refuses-another-process-in-its-pane
        :suite program-actors-integration)
   ;; OWNED and REPLACEMENT are what the two processes run, and ROW is what the
@@ -484,26 +507,21 @@ so a program whose output a test asserts holds on until the test has seen it."
                                  (format nil "~Apid" (string-right-trim "pid" row))))
              (when (eq owned ends-with-its-terminal)
                (libtmux.internal::poll-owned (list (list :process process :input)) 10))
-             (let ((others (fixture-processes fixture)))
-               (handler-case
-                   (fail "~A: the wait returned exit status ~A" label
-                         (libtmux:result-exit-status (libtmux:wait-program owner :timeout 5)))
-                 (libtmux:libtmux-error (condition)
-                   (is (typep condition 'libtmux:program-replaced)
-                       "~A: the wait signalled ~S" label (type-of condition))))
-               (handler-case (progn (libtmux:close-program owner)
-                                    (fail "~A: the close removed the pane" label))
-                 (libtmux:program-cleanup-failed (condition)
-                   (is (eq owner (libtmux:error-program condition)))
-                   (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
-               (is (equal others (fixture-processes fixture)) "~A: the panes changed" label)
-               (is (eq :running (libtmux:program-state owner))))
-             (libtmux:terminate-program owner :signal :kill)
-             ;; Once the pane is gone the owner closes.
-             (when (eq :running (libtmux:program-state owner))
-               (fixture-ok fixture "kill-pane" "-t" pane)
-               (libtmux:close-program owner)
-               (is (eq :closed (libtmux:program-state owner)))))))))
+             (check-pane-is-refused fixture owner label))))))
+
+(test (owned-program-refuses-an-emptied-pane :suite program-actors-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (if (libtmux.internal::version-at-least-p (libtmux:tmux-version client) "3.8a")
+          (let ((owner (libtmux:start-program
+                        client
+                        '("/bin/sh" "-c" "trap '' HUP; echo ready; exec sleep 1000"))))
+            (release-until-ready client owner)
+            (let ((pane (libtmux:id (libtmux:program-pane owner))))
+              (respawn-from-a-hook fixture pane "-E")
+              (await-pane-row fixture pane "0||"))
+            (check-pane-is-refused fixture owner "emptied, from a hook"))
+          (skip "An emptied pane keeps its terminal's name before tmux 3.8a")))))
 
 (test (owned-program-exit-during-a-read-is-its-own
        :suite program-actors-integration)

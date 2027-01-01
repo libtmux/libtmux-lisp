@@ -169,8 +169,9 @@ client its daemon witness, and with it every capture the client has handed out."
 A respawn with another command changes what the start recorded. Through tmux 3.7
 a pane also prints the ID of the process it last started. From 3.8 it prints
 none once its terminal is closed, whoever ran there; a respawn then shows by the
-mark it left. Tmux records an exit on the pane as it collects the process, so
-the pane has one exactly when REAPED says the process has gone."
+mark it left, and from 3.8a a pane emptied by respawn-pane -E names no terminal.
+Tmux records an exit on the pane as it collects the process, so the pane has one
+exactly when REAPED says the process has gone."
   (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked)))
     (format-conjunction
      (append
@@ -179,6 +180,7 @@ the pane has one exactly when REAPED says the process has gone."
       (when marked (list (format nil "#{==:#{~A},}" *program-respawn-mark*)))
       (when pid
         (list (format-equal *program-start-record* (program-start-record program pid))
+              "#{!=:#{pane_tty},}"
               (if marked
                   (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
                   (format-equal "pane_pid" pid))
@@ -714,7 +716,7 @@ foreground run-shell. If such a respawn also keeps the program's command, as
 respawn-pane does when it is given none, the second process is taken for the
 program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
 exit; or the program still runs and the pane has no terminal, because the second
-closed it or respawn-pane -E emptied the pane.
+closed it or, on tmux 3.8 but not from 3.8a, respawn-pane -E emptied the pane.
 See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)

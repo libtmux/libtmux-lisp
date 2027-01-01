@@ -631,8 +631,8 @@ Full program (ASDF loading, entry point):
   the program when both have exited, and `wait-program` and `run-program` then
   return its exit status or signal. It is also taken for the program when the
   program still runs and the pane has no terminal, because the second process
-  closed it or `respawn-pane -E` emptied the pane; `close-program` then removes
-  the pane.
+  closed it or, on tmux 3.8 but not from 3.8a, `respawn-pane -E` emptied the
+  pane; `close-program` then removes the pane.
 - A hook of the user's that fails or prints does not fail an owned program:
   the step is done once tmux has run it, although tmux then exits 1. Text that
   an `after-capture-pane` hook prints ends up in `result-output`.
