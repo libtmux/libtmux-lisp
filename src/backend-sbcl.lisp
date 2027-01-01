@@ -15,22 +15,26 @@
 (defun current-thread () sb-thread:*current-thread*)
 
 (defun call-uninterrupted (function)
-  "Call FUNCTION; an interrupt that arrives meanwhile waits until it has returned."
-  (sb-sys:without-interrupts (funcall function)))
+  "Call FUNCTION; an interrupt that arrives meanwhile waits until it has returned.
+A deadline that the caller set with SB-SYS:WITH-DEADLINE does not reach it."
+  (sb-sys:without-interrupts
+    (sb-sys:with-deadline (:seconds nil :override t) (funcall function))))
 
 (defun call-with-owned-resource (acquire function release)
   "Call FUNCTION with the value of ACQUIRE and return its values.
 Every way out calls RELEASE with that value and whether FUNCTION returned. An
 interrupt, such as SB-THREAD:TERMINATE-THREAD, can end FUNCTION, and ACQUIRE
 where that uses this function itself. One that arrives between them or during
-RELEASE waits until RELEASE has returned."
+RELEASE waits until RELEASE has returned, and a deadline of the caller's does not
+reach RELEASE."
   (sb-sys:without-interrupts
     (let ((resource (sb-sys:allow-with-interrupts (funcall acquire))) (normal nil))
       (unwind-protect
            (multiple-value-prog1
                (sb-sys:with-local-interrupts (funcall function resource))
              (setf normal t))
-        (funcall release resource normal)))))
+        (sb-sys:with-deadline (:seconds nil :override t)
+          (funcall release resource normal))))))
 
 (defun decode-utf8 (octets)
   (sb-ext:octets-to-string octets :external-format :utf-8))

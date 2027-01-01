@@ -210,6 +210,22 @@
         (uiop:delete-directory-tree (uiop:ensure-directory-pathname directory)
                                     :validate t :if-does-not-exist :ignore)))))
 
+(test cleanup-is-not-cut-short-by-the-callers-deadline
+  ;; SBCL checks it at each lock and semaphore. This one has passed already.
+  (flet ((pause ()
+           (handler-case
+               (null (sb-thread:wait-on-semaphore (sb-thread:make-semaphore) :timeout 1/10))
+             (sb-sys:deadline-timeout () nil))))
+    (sb-sys:with-deadline (:seconds 0)
+      (is-true (libtmux.internal::call-uninterrupted #'pause))
+      (let ((released nil))
+        (libtmux.internal::call-with-owned-resource
+         (constantly nil) #'identity
+         (lambda (resource normal)
+           (declare (ignore resource normal))
+           (setf released (pause))))
+        (is-true released)))))
+
 (test cancellation-before-dispatch
   (let ((token (libtmux:make-cancellation-token)) (started nil))
     (libtmux:cancel token)
