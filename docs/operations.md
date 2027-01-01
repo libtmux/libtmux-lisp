@@ -572,7 +572,8 @@ Full program (ASDF loading, entry point):
 - The exit is returned as soon as tmux has it, also when a child of the
   program still holds the terminal or writes to it without a pause. If tmux
   has not finished with the terminal 50 milliseconds later,
-  `result-output-partial-p` is true: the end of the output may be missing.
+  `result-output-partial-p` is true: the end of the output may be missing. A
+  false value does not promise that the output is whole.
 - Output over `:output-limit` signals `program-output-limit-exceeded` once the
   exit is known. Its `error-result` keeps the exit status or signal, with
   empty output. After `wait-program` the owner stays open for a read with

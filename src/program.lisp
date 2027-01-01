@@ -63,9 +63,10 @@ Exactly one of RESULT-EXIT-STATUS and RESULT-SIGNAL is set; a nonzero status is
 a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
-is part of it. RESULT-OUTPUT-PARTIAL-P says when its end may be missing; nothing
-says whether tmux had dropped older lines. Readers return owned values without
-I/O.
+is part of it. RESULT-OUTPUT-PARTIAL-P is true when tmux had not finished with
+the terminal. Without that sign too, the last lines of a program that exits
+right after writing can be missing, and so can older lines that tmux dropped.
+Readers return owned values without I/O.
 On tmux 3.8 or newer all of it can be a second process's, when another actor
 restarted the same command after the program had exited and tmux left no sign of
 it; see PROGRAM-REPLACED.
