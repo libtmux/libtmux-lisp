@@ -95,11 +95,14 @@ that printed its completion receipt and still exits nonzero did all its work.")
       (multiple-value-bind (locator guard) (target-guard target)
         (when guard
           (setf body (tmux-command-text (list "if-shell" "-F" "-t" locator guard body reject-target))))))
-    (list "-N" "if-shell" "-F" (server-guard witness)
-          (concatenate 'string
-                       (tmux-command-text (receipt-command (concatenate 'string nonce ":entered")))
-                       " ; " body)
-          (tmux-command-text (receipt-command (concatenate 'string nonce ":server"))))))
+    ;; From 3.7 a check that tmux does not finish in time expands to nothing.
+    ;; That says nothing about the server, unlike a finished one that is false.
+    (flet ((receipt (name) (tmux-command-text (receipt-command (format nil "~A:~A" nonce name)))))
+      (list "-N" "if-shell" "-F" (format nil "#{?~A,1,0}" (server-guard witness))
+            (concatenate 'string (receipt "entered") " ; " body)
+            (tmux-command-text
+             (list "if-shell" "-F" (format nil "#{?~A,,1}" (server-guard witness))
+                   (receipt "server") (receipt "unchecked")))))))
 
 (defun guarded-read-command (witness targets arguments)
   ;; An ordinary tmux client can open raw stdout only once. Refusal commands
@@ -138,6 +141,7 @@ that printed its completion receipt and still exits nonzero did all its work.")
          (body (if entered-p (subseq bytes (length entered)) bytes))
          (server-rejected (byte-prefix-p (receipt-bytes nonce "server") body))
          (target-rejected (byte-prefix-p (receipt-bytes nonce "target") body))
+         (unchecked (byte-prefix-p (receipt-bytes nonce "unchecked") body))
          (hook-failed nil))
     (when (and entered-p
                (byte-prefix-p (receipt-bytes nonce "precondition") body))
@@ -146,6 +150,12 @@ that printed its completion receipt and still exits nonzero did all its work.")
             (slot-value outcome 'libtmux::reason) :operation-precondition)
       (error 'dispatch-precondition-failed :client client :target (first targets)
              :outcome outcome :message "The live operation precondition refused the command"))
+    (when unchecked
+      (setf (slot-value outcome 'libtmux::status) :not-dispatched
+            (slot-value outcome 'libtmux::phase) :guard-rejected
+            (slot-value outcome 'libtmux::reason) :server-unchecked)
+      (error 'libtmux:stale-target :client client :target (first targets) :outcome outcome
+             :message "Tmux did not finish its check of the selected server"))
     (when (or server-rejected target-rejected)
       (when server-rejected (invalidate-client-generation client))
       (setf (slot-value outcome 'libtmux::status) :not-dispatched

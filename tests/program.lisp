@@ -904,6 +904,34 @@ so a program whose output a test asserts holds on until the test has seen it."
                  (is (eq :closed (libtmux:program-state owner)))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
+(test (owned-program-steps-that-tmux-cut-keep-the-clients-captures
+       :suite program-listings-integration)
+  ;; A cut check of the server, or a cut row that names it, says nothing about it.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((pane (with-whole-listings
+                    (first (coerce (libtmux:panes (libtmux:fetch-snapshot client)) 'list))))
+            (rows (make-instance 'edited-reply-transport))
+            (checks (make-instance 'cut-guard-transport)) (cuts 0))
+        (setf (edit rows)
+              (lambda (step text)
+                (if (and (string= step "preparation") (uiop:string-prefix-p "witness/1" text)
+                         (<= (incf cuts) 2))
+                    (subseq text 0 (floor (length text) 2))
+                    text))
+              (cut-command checks) "new-session" (cut-guard checks) "1}}}"
+              (cut-remaining checks) 2)
+        (dolist (transport (list rows checks))
+          (setf (slot-value client 'libtmux::transport) transport)
+          (is (eql 7 (libtmux:result-exit-status
+                      (libtmux:run-program client '("/bin/sh" "-c" "exit 7")))))
+          (is (stringp (handler-case (with-whole-listings (libtmux:capture-pane client pane))
+                         (libtmux:stale-target () nil)))
+              "The client refuses its capture after a cut ~A"
+              (if (eq transport rows) "row" "check")))
+        (is (< 2 cuts))
+        (is (= 0 (cut-remaining checks)))))))
+
 (test (owned-program-asks-again-after-a-cut-guard :suite program-listings-integration)
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
@@ -947,11 +975,11 @@ so a program whose output a test asserts holds on until the test has seen it."
           (setf owner (cutting "The start" "respawn-pane" "#{pane_id}" #'start))
           (is (= 4 (cut-sent transport)))
           (unless owner (setf owner (start)))
-          ;; The chosen 1 of a cut ownership check is empty.
-          (is (eql 7 (cutting "The wait" "capture-pane" ",1,0}"
+          ;; Part of a cut ownership check is empty.
+          (is (eql 7 (cutting "The wait" "capture-pane" "#{!=:#{pane_tty},}"
                               (lambda ()
                                 (libtmux:result-exit-status (libtmux:wait-program owner))))))
-          (cutting "The close" "kill-pane" ",1,0}"
+          (cutting "The close" "kill-pane" "#{!=:#{pane_tty},}"
                    (lambda () (libtmux:close-program owner)))
           (is (eq :closed (libtmux:program-state owner)))
           (is (= descriptors (process-descriptors))))

@@ -82,7 +82,10 @@
           (inconsistent-capture "Expected exactly one live tmux server witness"))
         (witness-from-row client (aref rows 0)))
     (error (condition)
-      (invalidate-client-generation client)
+      ;; A reply that is not whole says nothing about the server. The next one is
+      ;; still compared with the witness the client holds.
+      (unless (typep condition '(or libtmux:decoding-error libtmux:outcome-unknown))
+        (invalidate-client-generation client))
       (error condition))))
 
 (defun audit-with-budget (client token budget)

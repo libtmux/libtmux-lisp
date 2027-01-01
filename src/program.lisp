@@ -151,14 +151,14 @@ signal names, and that name is looked up here."
 (defun step-repeatable-p (condition)
   "True when CONDITION kept a step from an answer and the step can run again.
 That is a listing or reply that is not whole, rows that changed while tmux
-listed them, or a check of the daemon or the pane that refused the command."
+listed them, or a check that tmux did not finish."
   (typecase condition
     (program-reply-cut t)
     ((or libtmux:decoding-error libtmux:incomplete-snapshot libtmux:outcome-unknown)
      (preflight-failed-p condition))
     (libtmux:stale-target
      (let ((outcome (libtmux:error-outcome condition)))
-       (and outcome (eq :stale-server (libtmux:outcome-reason outcome)))))))
+       (and outcome (eq :server-unchecked (libtmux:outcome-reason outcome)))))))
 
 (defun call-repeating-steps (client pause deadline function)
   "Call FUNCTION again while STEP-REPEATABLE-P is true of its failure; return its values.
