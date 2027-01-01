@@ -16,11 +16,17 @@
 
 (defun call-with-owned-resource (acquire function release)
   "Call FUNCTION with the value of ACQUIRE and return its values.
-Every way out calls RELEASE with that value and whether FUNCTION returned."
-  (let ((resource (funcall acquire)) (normal nil))
-    (unwind-protect
-         (multiple-value-prog1 (funcall function resource) (setf normal t))
-      (funcall release resource normal))))
+Every way out calls RELEASE with that value and whether FUNCTION returned. An
+interrupt, such as SB-THREAD:TERMINATE-THREAD, can end FUNCTION, and ACQUIRE
+where that uses this function itself. One that arrives between them or during
+RELEASE waits until RELEASE has returned."
+  (sb-sys:without-interrupts
+    (let ((resource (sb-sys:allow-with-interrupts (funcall acquire))) (normal nil))
+      (unwind-protect
+           (multiple-value-prog1
+               (sb-sys:with-local-interrupts (funcall function resource))
+             (setf normal t))
+        (funcall release resource normal)))))
 
 (defun decode-utf8 (octets)
   (sb-ext:octets-to-string octets :external-format :utf-8))

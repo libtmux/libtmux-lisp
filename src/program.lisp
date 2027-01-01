@@ -1161,7 +1161,9 @@ given, is one deadline for starting and waiting, so a longer program needs a
 larger one; the cleanup that follows has its own bound. A nonzero exit status is
 a result. On a deadline, a cancellation or any other failure the pane is
 removed, which hangs up a program that is still running, and the failure is
-signalled. A throw or the end of the thread removes the pane as well. Output that exceeds OUTPUT-LIMIT or is gone is such a failure;
+signalled. A throw or the end of the thread removes the pane as well, and one
+that arrives during the removal waits for it, at most the client's timeout.
+Output that exceeds OUTPUT-LIMIT or is gone is such a failure;
 PROGRAM-OUTPUT-LIMIT-EXCEEDED and PROGRAM-OUTPUT-UNAVAILABLE still carry the
 exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
 carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
@@ -1190,7 +1192,8 @@ OPTIONS are START-PROGRAM's keyword options, and its refusal of a daemon older
 than tmux 3.7 comes before BODY runs. Body declarations and multiple values are
 preserved, and so is the primary nonlocal exit. A cleanup failure after normal
 completion signals PROGRAM-CLEANUP-FAILED; during another exit it is retained
-in PROGRAM-CLEANUP-FAILURES.
+in PROGRAM-CLEANUP-FAILURES. An interrupt that arrives during the close, such as
+the end of the thread, waits for it, at most the client's timeout.
 See also: START-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, RUN-PROGRAM."
   `(libtmux.internal::call-with-program-scope
     (list ,client ,argv ,@options) (lambda (,name) ,@body)))

@@ -1097,6 +1097,41 @@ so a program whose output a test asserts holds on until the test has seen it."
           (setf (edit transport) nil)
           (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
 
+(test owned-program-close-outlasts-an-interrupt
+  ;; The interrupt arrives when the close is about to remove the pane.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (libtmux:fetch-sessions client)
+      (loop
+        with before = (process-descriptors)
+        for (name form)
+          in (list (list "RUN-PROGRAM" (lambda () (libtmux:run-program client '("/bin/true"))))
+                   (list "WITH-PROGRAM"
+                         (lambda ()
+                           (libtmux:with-program (owner client '("/bin/sleep" "1000"))
+                             (libtmux:program-state owner)))))
+        do (loop
+             for (kind interrupt)
+               in (list (list "throw"
+                              (lambda ()
+                                (sb-thread:interrupt-thread
+                                 sb-thread:*current-thread* (lambda () (throw 'left :left)))))
+                        (list "terminate"
+                              (lambda ()
+                                (sb-thread:terminate-thread sb-thread:*current-thread*))))
+             do (setf (slot-value client 'libtmux::transport)
+                      (make-instance 'before-command-transport :text "kill-pane"
+                                                               :action interrupt))
+                (is (eq :left (sb-thread:join-thread
+                               (sb-thread:make-thread (lambda () (catch 'left (funcall form))))
+                               :default :left))
+                    "~A, ~A: the interrupt was lost" name kind)
+                (is (equal (format nil "fixture %0~%") (fixture-panes fixture))
+                    "~A, ~A: the pane was left" name kind)
+                (is (= before (process-descriptors))
+                    "~A, ~A: ~D descriptors instead of ~D" name kind
+                    (process-descriptors) before))))))
+
 (test owned-program-run-left-by-a-throw-removes-the-session
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
