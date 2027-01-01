@@ -101,10 +101,13 @@
 
 (defclass cut-listing-transport (libtmux.internal::subprocess-transport)
   ((cut-p :initform (constantly nil) :accessor cut-p)
+   (blank-p :initform (constantly nil) :accessor blank-p)
    (changes :initform nil :accessor changes))
   (:documentation "Runs real tmux and cuts a listing's reply short when CUT-P returns true for it.
 The row ends early, its newline stays and the exit status is 0, as when tmux
-reaches its limit. CHANGES names each command sent that changes something."))
+reaches its limit. BLANK-P does the same for a listing whose pane rows end in
+their last field, the start command, and still decode. CHANGES names each
+command sent that changes something."))
 
 (defmethod libtmux.internal::execute-command :around
     ((transport cut-listing-transport) argv &key &allow-other-keys)
@@ -119,7 +122,18 @@ reaches its limit. CHANGES names each command sent that changes something."))
        (let ((bytes (slot-value outcome 'libtmux::stdout)))
          (setf (slot-value outcome 'libtmux::stdout)
                (concatenate '(vector (unsigned-byte 8))
-                            (subseq bytes 0 (floor (length bytes) 2)) '(10))))))
+                            (subseq bytes 0 (floor (length bytes) 2)) '(10)))))
+      ((and (find "list-panes" argv :test #'equal) (funcall (blank-p transport)))
+       (setf (slot-value outcome 'libtmux::stdout)
+             (libtmux.internal::encode-utf8
+              (format nil "~{~A~^~%~}"
+                      (loop for line in (uiop:split-string
+                                         (libtmux.internal::strict-text
+                                          (slot-value outcome 'libtmux::stdout))
+                                         :separator '(#\Newline))
+                            collect (if (uiop:string-prefix-p "pane/1" line)
+                                        (subseq line 0 (1+ (position #\Tab line :from-end t)))
+                                        line)))))))
     outcome))
 
 (defclass cut-guard-transport (libtmux.internal::subprocess-transport)
@@ -849,6 +863,25 @@ so a program whose output a test asserts holds on until the test has seen it."
             (is (typep condition 'libtmux:deadline-exceeded)
                 "The start signalled ~S: ~A" (type-of condition) condition)
             (is (typep (libtmux:error-cause condition) 'libtmux:decoding-error)))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
+(test (owned-program-start-finds-its-pane-after-a-row-without-its-command
+       :suite program-listings-integration)
+  ;; The creation's own listing is cut, so the start has to find its pane by the
+  ;; command, which the next two listings leave out.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-listing-transport))
+            (cut (cut-first 1)) (blank (cut-first 2)))
+        (setf (slot-value client 'libtmux::transport) transport
+              (cut-p transport) (lambda () (and (changes transport) (funcall cut)))
+              (blank-p transport) (lambda () (and (changes transport) (funcall blank))))
+        (handler-case
+            (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
+              (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))
+          (libtmux:libtmux-error (condition)
+            (fail "The start signalled ~S: ~A" (type-of condition) condition)))
+        (is (not (funcall blank)) "No listing left the command out"))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
 (test (owned-program-start-names-the-session-it-could-not-remove

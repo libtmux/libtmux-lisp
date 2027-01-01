@@ -160,16 +160,19 @@ At DEADLINE this signals DEADLINE-EXCEEDED with the last such failure as cause."
 (defun refresh-program (program options)
   "Capture the owner's pane again; return NIL when it no longer exists.
 Its tmux ID names it in whatever window and session it is now. Until the start
-has seen that ID, the owner's unique name in the placeholder's command does.
-Only the daemon that created the pane can say that it is gone: a client that
-now reaches another one signals STALE-TARGET."
+has seen that ID, the owner's unique name in the placeholder's command does. A
+row that tmux cut short in its last field lacks that command and still decodes,
+so a listing with the owner's session and without its pane signals
+PROGRAM-REPLY-CUT. Only the daemon that created the pane can say that it is
+gone: a client that now reaches another one signals STALE-TARGET."
   (let* ((client (slot-value program 'client))
          (known (slot-value program 'pane))
          (start (monotonic-seconds))
-         (panes (handler-case (apply #'libtmux:fetch-panes client options)
-                  ;; Like the listing before a command: nothing was sent yet.
-                  ((or libtmux:decoding-error libtmux:deadline-exceeded) (condition)
-                    (preflight-failure client '("list-panes") start condition)))))
+         (snapshot
+           (handler-case (apply #'libtmux:fetch-snapshot client options)
+             ;; Like the listing before a command: nothing was sent yet.
+             ((or libtmux:decoding-error libtmux:deadline-exceeded) (condition)
+               (preflight-failure client '("list-panes") start condition)))))
     (unless (eql (slot-value program 'daemon-pid)
                  (server-witness-pid (slot-value client 'libtmux::witness)))
       (error 'libtmux:stale-target :client client :target known
@@ -179,11 +182,17 @@ now reaches another one signals STALE-TARGET."
                                (equal (libtmux:id known) (libtmux:id pane))
                                (search (slot-value program 'name)
                                        (libtmux:field-value pane :pane/start-command))))
-                         panes)))
+                         (libtmux:panes snapshot))))
       (when pane
         (call-with-program-lock
-         program (lambda () (setf (slot-value program 'pane) pane)))
-        t))))
+         program (lambda () (setf (slot-value program 'pane) pane))))
+      (when (and (null pane) (null known)
+                 (find (slot-value program 'name) (libtmux:sessions snapshot)
+                       :key (lambda (session) (libtmux:field-value session :session/name))
+                       :test #'equal))
+        (error 'program-reply-cut
+               :client client :message "Tmux did not finish the row of the program's pane"))
+      (and pane t))))
 
 (defun call-with-current-program (program token deadline output-limit function
                                   &optional (gone #'error))
