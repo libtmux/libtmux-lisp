@@ -422,10 +422,12 @@ daemon that created it, or taken along by that daemon's exit. Idempotent after
 that. A pane that another actor respawned stays, and the failure's ERROR-CAUSE
 is then PROGRAM-REPLACED, which names the one respawn that tmux 3.8 can hide.
 TIMEOUT, by default the client's, is one deadline for the removal; a check that
-tmux cut short is asked again until then. Failure signals PROGRAM-CLEANUP-FAILED
-and keeps the owner open for a retry; the client must still be open and reach
-the same daemon. An interrupt that arrives during the close, such as the end of
-the thread, waits for it.
+tmux cut short is asked again until then. Failure signals
+PROGRAM-CLEANUP-FAILED and keeps the owner open for a retry; the client must
+still be open and reach the same daemon. A user's after-kill-pane hook can run
+much longer than the removal. This does not wait for it: after one second, and
+then after longer ones, it asks tmux whether the pane is gone. An interrupt
+that arrives during the close, such as the end of the thread, waits for it.
 
 See also: [program-cleanup-failures](#program-cleanup-failures-function), [program-replaced](#program-replaced-type), [terminate-program](#terminate-program-function), [with-program](#with-program-function).
 
@@ -1657,8 +1659,9 @@ started a new generation and refuses the earlier capture. Any other call
 returns the same pane without I/O, so use REFRESH for its current fields.
 TIMEOUT, by default the client's, is the deadline for a capture; one that tmux
 cut short or that changed meanwhile is taken again until then. Signals
-STALE-TARGET when the pane is gone. After CLOSE-PROGRAM this returns the last
-capture, or NIL, without I/O.
+STALE-TARGET when the pane is gone, and PROGRAM-REPLACED when an earlier call
+found another process in it; this one does not look for that itself. After
+CLOSE-PROGRAM this returns the last capture, or NIL, without I/O.
 
 See also: [capture-pane](#capture-pane-function), [refresh](#refresh-function), [send-text](#send-text-function), [start-program](#start-program-function).
 
@@ -1876,8 +1879,9 @@ See also: [result-output](#result-output-function), [wait-program](#wait-program
 
 Return true when RESULT's output is known to lack something or may do so. No I/O.
 That is so when tmux had not finished with the program's terminal as the output
-was read: a child still held it, or output was left to read. It is so as well in
-an ERROR-RESULT, whose output was not read. NIL is no promise that nothing is
+was read: a child still held it, or output was left to read. It is so when tmux
+held more lines above the screen than WAIT-PROGRAM's HISTORY-LINES. And it is so
+in an ERROR-RESULT, whose output was not read. NIL is no promise that nothing is
 missing: a program that exits right after writing can lose its last lines, and
 tmux drops lines above its history-limit, both without a sign.
 
@@ -1946,9 +1950,9 @@ signalled. A throw or the end of the thread removes the pane as well, and one
 that arrives during the removal waits for it, at most the client's timeout.
 Output that exceeds OUTPUT-LIMIT or is gone is such a failure;
 PROGRAM-OUTPUT-LIMIT-EXCEEDED and PROGRAM-OUTPUT-UNAVAILABLE still carry the
-exit status in ERROR-RESULT. If that cleanup fails too, PROGRAM-CLEANUP-FAILED
-carries the owner, with the original failure as ERROR-CAUSE and the cleanup's
-in PROGRAM-CLEANUP-FAILURES.
+exit status in ERROR-RESULT. If tmux does not confirm the removal either,
+PROGRAM-CLEANUP-FAILED carries the owner, with the original failure as
+ERROR-CAUSE and the cleanup's in PROGRAM-CLEANUP-FAILURES.
 On tmux 3.8 or newer the exit and output can be a second process's, when another
 actor restarted the same command after the program had exited and tmux left no
 sign of it; see PROGRAM-REPLACED.
@@ -2473,10 +2477,11 @@ Owned programs need tmux 3.7 or newer. An older daemon signals
 UNSUPPORTED-CAPABILITY, whose ERROR-FEATURE is :PROGRAM-OWNED, and one below
 this library's tmux floor UNSUPPORTED-TMUX; either comes before a session is
 created. A failure after the session exists removes its pane, for which the
-client's timeout starts anew, and signals PROGRAM-START-FAILED; only when the
-pane was not removed does its message name the session. A cancellation or a
-deadline signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the pane is
-removed. Leaving the start in any other way, such as by a throw or by ending the
+client's timeout starts anew, and signals PROGRAM-START-FAILED; only when tmux
+did not confirm the removal does its message name the session. A cancellation or
+a deadline signals COMMAND-CANCELLED or DEADLINE-EXCEEDED itself once the pane
+is removed, and an error that the caller's own interrupt signals stays that
+error. Leaving the start in any other way, such as by a throw or by ending the
 thread, removes the pane first.
 
 See also: [close-program](#close-program-function), [run-program](#run-program-function), [terminate-program](#terminate-program-function), [wait-program](#wait-program-function), [with-program](#with-program-function).
@@ -2736,8 +2741,10 @@ the exit status or signal. A program that exits at once is still reported,
 because the pane outlives it. So is one whose child still holds the terminal or
 writes to it without a pause: the wait looks once more after 50 milliseconds,
 and RESULT-OUTPUT-PARTIAL-P is true when tmux had still not finished with the
-terminal. The end of the output can be missing when the program exits right
-after writing; the exit status and signal are exact.
+terminal. While the pane has an open pipe, which another actor's pipe-pane made,
+the wait goes on looking until tmux has passed on all output or TIMEOUT is near,
+and then returns the exit either way. The end of the output can be missing when
+the program exits right after writing; the exit status and signal are exact.
 
 A pane another actor respawned signals PROGRAM-REPLACED, also when both
 processes have exited. One respawn escapes that on tmux 3.8 or newer: when
@@ -2750,14 +2757,14 @@ bounds the whole wait. Reaching it signals DEADLINE-EXCEEDED and cancelling
 CANCEL-TOKEN, from any thread, signals COMMAND-CANCELLED; either leaves PROGRAM
 running and its owner open, so the wait can be repeated. Both act between
 reads: a read in progress finishes first, within the client's own timeout, so
-ending the wait never costs the client the captures it has handed out. A read asks
-tmux for the one pane, in three tmux launches. One that tmux cut short is
+ending the wait never costs the client the captures it has handed out. A read
+asks tmux for the one pane, in three tmux launches. One that tmux cut short is
 repeated until TIMEOUT, and DEADLINE-EXCEEDED then has the last failure as
-ERROR-CAUSE; an exit already read is kept for the next wait. A pane that
-disappeared or a daemon that exited signals STALE-TARGET; once the exit has been
-read, that is PROGRAM-OUTPUT-UNAVAILABLE, a STALE-TARGET whose ERROR-RESULT
-keeps the exit status or signal. The first completed wait fixes the result;
-later calls return it without I/O.
+ERROR-CAUSE. A pane that disappeared or a daemon that exited signals
+STALE-TARGET. Once the exit has been read, both are PROGRAM-OUTPUT-UNAVAILABLE,
+whose ERROR-RESULT keeps the exit status or signal; tmux gets at least two
+seconds for the output then, however little of TIMEOUT is left. The first
+completed wait fixes the result; later calls return it without I/O.
 
 See also: [program-replaced](#program-replaced-type), [result-exit-status](#result-exit-status-function), [result-output-partial-p](#result-output-partial-p-function), [result-output](#result-output-function), [result-signal](#result-signal-function), [terminate-program](#terminate-program-function).
 
@@ -3403,10 +3410,10 @@ Direct supertypes: `standard-object`.
 
 ### program-cleanup-failed
 
-An owned program's pane could not be removed; retry is safe.
-ERROR-PROGRAM keeps the owner, which stays open, and the message names the
-session the pane was started in. Inspect ERROR-CAUSE or
-PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
+Tmux did not confirm that an owned program's pane is gone.
+The pane may still exist, and a retry is safe. ERROR-PROGRAM keeps the owner,
+which stays open, and the message names the session the pane was started in.
+Inspect ERROR-CAUSE or PROGRAM-CLEANUP-FAILURES and call CLOSE-PROGRAM again.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [program-cleanup-failures](#program-cleanup-failures-function).
 
@@ -3434,11 +3441,13 @@ Direct supertypes: [output-limit-exceeded](#output-limit-exceeded-type).
 
 ### program-output-unavailable
 
-An owned program exited, but its output can no longer be read.
-Between WAIT-PROGRAM's read of the exit and its read of the output, the daemon
-exited or another actor removed or respawned the pane. ERROR-RESULT keeps the
-exit status or signal, and ERROR-CAUSE is the STALE-TARGET or PROGRAM-REPLACED
-that says which. Another WAIT-PROGRAM signals this again with the same exit.
+An owned program exited, but WAIT-PROGRAM got no output of it.
+Between its read of the exit and its read of the output, the daemon exited or
+another actor removed or respawned the pane; or tmux did not give the output in
+time. ERROR-RESULT keeps the exit status or signal, and ERROR-CAUSE is the
+STALE-TARGET, PROGRAM-REPLACED or DEADLINE-EXCEEDED that says which. Another
+WAIT-PROGRAM signals this again with the same exit, except after
+DEADLINE-EXCEEDED, when it can still read the output.
 
 See also: [error-program](#error-program-function), [error-result](#error-result-function), [run-program](#run-program-function), [wait-program](#wait-program-function).
 
@@ -3453,9 +3462,11 @@ Direct supertypes: [stale-target](#stale-target-type).
 An owned program's pane holds a process its start did not create.
 Another actor respawned the pane. WAIT-PROGRAM signals this instead of reporting
 that process, and CLOSE-PROGRAM leaves the pane and reports this as the
-ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Remove the pane with KILL-PANE to end
-that process; CLOSE-PROGRAM then succeeds. TERMINATE-PROGRAM still reaches the
-owned program if it outlived its pane. ERROR-PROGRAM keeps the owner.
+ERROR-CAUSE of PROGRAM-CLEANUP-FAILED. Once a call has found this, every later
+one says it too, and so does PROGRAM-PANE. The message names the pane by its ID:
+remove it with KILL-PANE to end that process; CLOSE-PROGRAM then succeeds.
+TERMINATE-PROGRAM still reaches the owned program if it outlived its pane.
+ERROR-PROGRAM keeps the owner.
 
 A respawn with another command always shows. So does every respawn on tmux 3.7,
 which names the process a pane last started. From 3.8 a pane whose terminal is
@@ -3464,10 +3475,12 @@ respawn. Tmux runs no hook for a respawn that is itself a hook's command, such
 as respawn-pane in pane-died, and runs hooks late while one waits for a
 foreground run-shell. If such a respawn also keeps the program's command, as
 respawn-pane does when it is given none, the second process is taken for the
-program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
-exit; or the program still runs and the second closed the pane's terminal, so
-CLOSE-PROGRAM removes the pane. On tmux 3.8, but not from 3.8a, CLOSE-PROGRAM
-also removes a pane that respawn-pane -E emptied in one of these ways.
+program in two cases: both have exited before WAIT-PROGRAM has read an exit, so
+it returns the second one's; or the program still runs and the second closed
+the pane's terminal, so CLOSE-PROGRAM removes the pane. CLOSE-PROGRAM also
+removes the pane of a second process that ended just as the program did. On
+tmux 3.8, but not from 3.8a, CLOSE-PROGRAM also removes a pane that
+respawn-pane -E emptied in one of these ways.
 
 See also: [close-program](#close-program-function), [error-program](#error-program-function), [kill-pane](#kill-pane-function), [wait-program](#wait-program-function).
 
@@ -3485,9 +3498,10 @@ a result, not a condition. The output is what tmux rendered: the final screen
 and the history lines the wait asked for, with standard output and standard
 error merged by the terminal. Text that a user's after-capture-pane hook prints
 is part of it. RESULT-OUTPUT-PARTIAL-P is true when tmux had not finished with
-the terminal. Without that sign too, the last lines of a program that exits
-right after writing can be missing, and so can older lines that tmux dropped.
-Readers return owned values without I/O.
+the terminal, or held more history than the wait asked for. Without that sign
+too, the last lines of a program that exits right after writing can be missing,
+and so can older lines that tmux dropped. Readers return owned values without
+I/O.
 On tmux 3.8 or newer all of it can be a second process's, when another actor
 restarted the same command after the program had exited and tmux left no sign of
 it; see PROGRAM-REPLACED.
@@ -3504,13 +3518,14 @@ Direct supertypes: `standard-object`.
 
 A program's session was created but the program was not started.
 START-PROGRAM tries to remove the new pane before signalling. ERROR-CAUSE keeps
-the original failure and ERROR-PROGRAM the owner. Only when the pane was not
-removed does the message name its session; the owner is then open, its
-PROGRAM-CLEANUP-FAILURES say why, and CLOSE-PROGRAM can retry. A refusal before
-anything was created signals its own condition instead of this one, and so does
-a cancellation or deadline whose pane was removed. A tmux client that did not
-end in time after one of those, as when the daemon is stopped, is a failure of
-its own and signals this.
+the original failure and ERROR-PROGRAM the owner. Only when tmux did not confirm
+that the pane is gone does the message name its session; the owner is then open,
+its PROGRAM-CLEANUP-FAILURES say why, and CLOSE-PROGRAM can retry. A refusal
+before anything was created signals its own condition instead of this one. So do
+a cancellation, a deadline and an error that the caller's own interrupt
+signalled, once the pane is gone. A tmux client that did not end in time after
+one of those, as when the daemon is stopped, is a failure of its own and signals
+this.
 
 See also: [close-program](#close-program-function), [error-cause](#error-cause-function), [error-program](#error-program-function).
 

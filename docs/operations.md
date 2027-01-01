@@ -572,8 +572,15 @@ Full program (ASDF loading, entry point):
 - The exit is returned as soon as tmux has it, also when a child of the
   program still holds the terminal or writes to it without a pause. If tmux
   has not finished with the terminal 50 milliseconds later,
-  `result-output-partial-p` is true: the end of the output may be missing. A
-  false value does not promise that the output is whole.
+  `result-output-partial-p` is true: the end of the output may be missing. It
+  is also true when tmux held more lines above the screen than
+  `:history-lines`. A false value does not promise that the output is whole.
+- While the pane has an open pipe, which another client's `pipe-pane` made, the
+  wait goes on until tmux has passed on all output or `:timeout` is near. Then
+  it returns the exit either way. Without that, closing the pane would cut the
+  log that the pipe writes. A pipe whose command does not read its input makes
+  the wait last that long, and so does a child of the program that keeps the
+  terminal open beside a pipe.
 - Output over `:output-limit` signals `program-output-limit-exceeded` once the
   exit is known. Its `error-result` keeps the exit status or signal, with
   empty output. After `wait-program` the owner stays open for a read with
@@ -594,7 +601,9 @@ Full program (ASDF loading, entry point):
   `stale-target`. If that happens after the exit was read and before the
   output was, or the pane was respawned then, the condition is
   `program-output-unavailable`, a `stale-target` whose `error-result` keeps the
-  exit status or signal. `run-program` signals it as well.
+  exit status or signal. So is it when tmux does not give the output in time;
+  it gets at least two seconds for that, however little of `:timeout` is left.
+  `run-program` signals it as well.
 - A wait that reaches its `:timeout` signals `deadline-exceeded` and a
   cancelled one `command-cancelled`. Either leaves the program running and the
   owner open. `run-program` closes its owner then, which hangs up the program.
@@ -610,7 +619,8 @@ Full program (ASDF loading, entry point):
   `capture-pane` while the program runs. Its first call captures the whole
   server, as `fetch-snapshot` does, and keeps the pane. It captures again only
   when the client refuses the kept one, and signals `stale-target` when the
-  pane is gone.
+  pane is gone. It does not check which process the pane holds, but signals
+  `program-replaced` once another call has found a second one there.
 - Use an owner, like its client, from one thread at a time. Each read of tmux
   holds the client's one-operation lease, and a call from a second thread
   that lands during it signals `client-busy`; `close-program` reports that as
@@ -621,18 +631,21 @@ Full program (ASDF loading, entry point):
   that ignores the hangup can outlive its pane; terminate it first when that
   matters.
 - A failure after the session exists signals `program-start-failed`, and a
-  pane that cannot be removed `program-cleanup-failed`. Both carry the
-  owner in `error-program`, and `close-program` can be retried.
+  removal that tmux did not confirm `program-cleanup-failed`; the pane may still
+  exist then. Both carry the owner in `error-program`, and `close-program` can
+  be retried.
 - A cancellation or a deadline during the start signals `command-cancelled`
   or `deadline-exceeded` itself once the pane is removed, as during a wait.
-  If the pane could not be removed, or a `tmux` client did not end in time, as
-  when the daemon is stopped, the start signals `program-start-failed`. Only
-  when the pane was not removed does its message name the session.
+  If tmux did not confirm the removal, or a `tmux` client did not end in time,
+  as when the daemon is stopped, the start signals `program-start-failed`. Only
+  when the removal was not confirmed does its message name the session. An error
+  that the caller's own interrupt signals during the start stays that error.
 - The owner records the process its start created. When another actor has
   respawned the pane, `wait-program` signals `program-replaced` instead of
   reporting that process. `close-program` then leaves the pane and signals
-  `program-cleanup-failed` with `program-replaced` as its cause; remove the
-  pane with `kill-pane` to end that process, and close again.
+  `program-cleanup-failed` with `program-replaced` as its cause. Every later
+  call says the same. The message names the pane by its ID: remove it with
+  `kill-pane` to end that process, and close again.
 - A respawn with another command always shows, and on tmux 3.7 the pane's
   process ID shows every respawn. tmux 3.8 and newer
   [print none once the pane's terminal is closed](https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585),
@@ -643,9 +656,10 @@ Full program (ASDF loading, entry point):
   `pane-died`, and runs hooks late while one waits for a foreground
   `run-shell`. If such a respawn also keeps the program's command, as
   `respawn-pane` does when it is given none, the second process is taken for
-  the program when both have exited, and `wait-program` and `run-program` then
-  return its exit status or signal. It is also taken for the program when the
-  program still runs and the second process closed the pane's terminal;
+  the program when both have exited before the wait read an exit, and
+  `wait-program` and `run-program` then return its exit status or signal. It is
+  also taken for the program when the program still runs and the second process
+  closed the pane's terminal, or when it ended just as the program did;
   `close-program` then removes the pane. On tmux 3.8, but not from 3.8a, it
   also removes a pane that `respawn-pane -E` emptied in one of these ways.
 - From tmux 3.7 the server
@@ -658,11 +672,25 @@ Full program (ASDF loading, entry point):
   `stale-target` as its cause. The client's other operations signal such a
   condition at once.
 - The removal after a failed start or run has a time limit of its own, the
-  client's timeout. When it fails too, the message names the `libtmux-program-`
-  session that remains, and `error-program` gives the owner to close again.
-- A hook of the user's that fails or prints does not fail an owned program:
-  the step is done once tmux has run it, although tmux then exits 1. Text that
-  an `after-capture-pane` hook prints ends up in `result-output`.
+  client's timeout. When tmux does not confirm it either, the message names the
+  `libtmux-program-` session that may remain, and `error-program` gives the
+  owner to close again.
+- Hooks of the user's that fail or print, in any encoding, do not fail an owned
+  program: a step is done once tmux has run it, whatever its hooks leave behind.
+  Text that an `after-capture-pane` hook prints ends up in `result-output`.
+- tmux makes a client wait for the hooks of its command, such as a
+  `run-shell` in `after-kill-pane`. A slow one holds up each step of a start or
+  a wait. A close asks after one second, and again after longer ones, whether
+  the pane is gone, and returns once it is.
+- tmux 3.7 exits, and ends every session, when such a hook prints or fails after
+  the client that waits for it was killed. So on a tmux older than 3.8, when a
+  call on an owned program stops waiting for a `tmux` client, that client runs on
+  until the hook ends, at most five minutes, and a thread of the Lisp process
+  reads what it prints. The Lisp process can exit meanwhile, and the client then
+  still runs until the hook ends. What remains is a hook that takes longer than
+  five minutes, and a client that somebody else kills. The client's other
+  operations, such as `kill-pane`, `fetch-snapshot` and the first
+  `program-pane`, still stop their `tmux` client at their deadline.
 - A pane or window that a hook opens in the program's session, such as
   `split-window` in `after-new-session`, is another actor's. It stays after
   the close and keeps the session.
@@ -678,9 +706,9 @@ Full program (ASDF loading, entry point):
   from the respawn by a hook described above. A
   program whose last lines matter should stay alive until they are read, or
   write them to a file.
-- A background child that outlives the program does not hold up the wait, also
-  while it keeps the terminal open and writes to it. What the child writes after
-  the wait returned is not in the output.
+- Without a pipe, a background child that outlives the program does not hold up
+  the wait, also while it keeps the terminal open and writes to it. What the
+  child writes after the wait returned is not in the output.
 
 ## Buffers
 
