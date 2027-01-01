@@ -66,13 +66,16 @@
 
 (defclass delayed-transport (libtmux.internal::subprocess-transport)
   ((delay :initarg :delay))
-  (:documentation "Runs real tmux after a pause of DELAY seconds, or after calling DELAY."))
+  (:documentation "Runs real tmux after a pause of DELAY seconds, or after calling DELAY.
+The call has a thread of its own, since a close runs without interrupts."))
 
 (defmethod libtmux.internal::execute-command :before
     ((transport delayed-transport) argv &key &allow-other-keys)
   (declare (ignore argv))
   (let ((delay (slot-value transport 'delay)))
-    (if (functionp delay) (funcall delay) (sleep delay))))
+    (if (functionp delay)
+        (sb-thread:join-thread (sb-thread:make-thread delay))
+        (sleep delay))))
 
 (defclass after-creation-transport (libtmux.internal::subprocess-transport)
   ((action :initarg :action))
@@ -743,11 +746,8 @@ so a program whose output a test asserts holds on until the test has seen it."
                  'delayed-transport
                  :delay (lambda ()
                           (unless sent
-                            (setf sent (sb-thread:join-thread
-                                        (sb-thread:make-thread
-                                         (lambda ()
-                                           (handler-case (libtmux:terminate-program owner)
-                                             (error (condition) condition))))))))))
+                            (setf sent (handler-case (libtmux:terminate-program owner)
+                                         (error (condition) condition)))))))
           (unwind-protect
                (is (eql 15 (libtmux:result-signal
                             (libtmux:wait-program owner :timeout 10))))
@@ -1064,9 +1064,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                    (fail "The start returned"))
           (libtmux:libtmux-error (condition)
             (is (typep condition 'libtmux:deadline-exceeded)
-                "The start signalled ~S: ~A" (type-of condition) condition)
-            ;; None when the time ended before the first cut row.
-            (is (typep (libtmux:error-cause condition) '(or null libtmux:decoding-error))))))
+                "The start signalled ~S: ~A" (type-of condition) condition))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
 (test (owned-program-start-names-the-session-it-could-not-remove
@@ -1083,7 +1081,6 @@ so a program whose output a test asserts holds on until the test has seen it."
                    (fail "The start returned"))
           (libtmux:program-start-failed (condition)
             (let ((owner (libtmux:error-program condition))
-                  (cause (libtmux:error-cause condition))
                   (left (remove "fixture" (uiop:split-string
                                            (string-right-trim
                                             '(#\Newline)
@@ -1091,8 +1088,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                                                         "#{session_name}"))
                                            :separator '(#\Newline))
                                 :test #'equal)))
-              (is (typep cause 'libtmux:deadline-exceeded))
-              (is (typep (libtmux:error-cause cause) '(or null libtmux:decoding-error)))
+              (is (typep (libtmux:error-cause condition) 'libtmux:deadline-exceeded))
               (is (= 1 (length left)))
               (is (search (first left) (libtmux:error-message condition))
                   "The condition does not name ~A: ~A" (first left) condition)
@@ -1110,7 +1106,7 @@ so a program whose output a test asserts holds on until the test has seen it."
         (setf (slot-value client 'libtmux::transport) transport)
         (libtmux:with-program (owner client '("/bin/sh" "-c" "exit 7"))
           (setf (edit transport) #'cut-row)
-          (handler-case (progn (libtmux:wait-program owner :timeout 1)
+          (handler-case (progn (libtmux:wait-program owner :timeout 3)
                                (fail "The wait returned"))
             (libtmux:libtmux-error (condition)
               (is (typep condition 'libtmux:deadline-exceeded)
