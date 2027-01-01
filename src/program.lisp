@@ -32,6 +32,7 @@ The owner's mark follows as one more argument, which the shell ignores.")
    (pid :initform nil)
    (process :initform nil)
    (state :initform :running)
+   (replaced :initform nil)
    (exit :initform nil)
    (result :initform nil)
    (cleanup-failures :initform nil))
@@ -350,15 +351,13 @@ exactly when REAPED says the process has gone, and keeps the one that was read."
 
 (defun call-with-owned-pane (program function)
   "Call FUNCTION with a format that tells whether the pane is PROGRAM's own.
-It returns NIL when the format was false. That is another actor's pane, unless
-tmux collected the program's process after the format was made: then ask again."
+It returns NIL when the format was false, and so does this. That is another
+actor's pane, unless tmux collected the program's process after the format was
+made: then ask again."
   (let ((reaped (program-reaped-p program)))
     (or (funcall function (program-owned-expression program reaped))
         (and (not reaped) (program-reaped-p program)
-             (funcall function (program-owned-expression program t)))
-        (error 'libtmux:program-replaced
-               :program program :client (slot-value program 'client)
-               :message "The program's pane now holds a process its start did not create"))))
+             (funcall function (program-owned-expression program t))))))
 
 (defun call-with-program-daemon (program function)
   "Call FUNCTION, which reads PROGRAM's pane; return its values.
@@ -401,18 +400,26 @@ takes a percent sign for a time, so FORMAT cannot hold the pane's ID."
                                   :message "Tmux did not finish a row of the program's pane"))))
 
 (defun program-status (program limits)
-  "Read the status row of PROGRAM's own pane; return dead flag, exit status and signal.
-Signals PROGRAM-PANE-GONE or PROGRAM-REPLACED when there is no such pane."
+  "Read the status row of PROGRAM's own pane; return PARSE-PROGRAM-STATUS's values.
+Signals PROGRAM-PANE-GONE or PROGRAM-REPLACED when there is no such pane. A pane
+once found to be another process's stays that: what ran there first can end, and
+then look like the program."
   (flet ((read-row (owned)
            (let ((row (multiple-value-list
                        (parse-program-status
                         (read-program-fields
                          program limits
                          (format nil "~A|#{?~A,1,0}" *program-status-format* owned))))))
-             (and (sixth row) row))))
+             (and (sixth row) (not (slot-value program 'replaced)) row))))
     (values-list
-     (call-with-program-daemon
-      program (lambda () (call-with-owned-pane program #'read-row))))))
+     (or (call-with-program-daemon
+          program (lambda () (call-with-owned-pane program #'read-row)))
+         (progn
+           (setf (slot-value program 'replaced) t)
+           (error 'libtmux:program-replaced
+                  :program program :client (slot-value program 'client)
+                  :message (format nil "The program's pane ~A now holds a process its start ~
+                                        did not create" (slot-value program 'id))))))))
 
 (defun program-pane-precondition (id owned)
   "Return a dispatch precondition: pane ID exists and OWNED is true in it."
@@ -423,21 +430,22 @@ Signals PROGRAM-PANE-GONE or PROGRAM-REPLACED when there is no such pane."
 Tmux checks the pane together with the command, so nothing fits between them. It
 refuses as well when it could not finish the check in time. PROGRAM-STATUS tells
 the two apart: it signals itself when the pane is gone or another process's."
-  (handler-case
-      (call-with-owned-pane
-       program
-       (lambda (owned)
-         (handler-case
-             (perform-for-program
-              program limits arguments
-              :preconditions (list (program-pane-precondition (slot-value program 'id) owned))
-              :then then)
-           (dispatch-precondition-failed () nil))))
-    (libtmux:program-replaced ()
-      (program-status program limits)
-      (error 'program-reply-cut
-             :client (slot-value program 'client)
-             :message "Tmux did not finish the check of the program's pane"))))
+  (or (and (not (slot-value program 'replaced))
+           (call-with-owned-pane
+            program
+            (lambda (owned)
+              (handler-case
+                  (perform-for-program
+                   program limits arguments
+                   :preconditions (list (program-pane-precondition (slot-value program 'id)
+                                                                   owned))
+                   :then then)
+                (dispatch-precondition-failed () nil)))))
+      (progn
+        (program-status program limits)
+        (error 'program-reply-cut
+               :client (slot-value program 'client)
+               :message "Tmux did not finish the check of the program's pane"))))
 
 (defun record-program-cleanup-failure (program condition)
   (call-with-program-lock
@@ -911,6 +919,10 @@ Tmux tells that and prints the lines in one command list, so they fit together."
 (defun observe-program-pane (program timeout)
   "Return PROGRAM's pane in a capture its client still accepts, from a new one if needed."
   (let ((client (slot-value program 'client)) (pane (slot-value program 'pane)))
+    (when (slot-value program 'replaced)
+      (program-status program (multiple-value-bind (timeout output-limit)
+                                  (program-limits program timeout nil)
+                                (step-limits nil (+ (monotonic-seconds) timeout) output-limit))))
     (if (or (eq :closed (libtmux:program-state program))
             (and pane (target-context-current-p client pane)))
         pane

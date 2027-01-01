@@ -614,10 +614,11 @@ so a program whose output a test asserts holds on until the test has seen it."
         (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))))
     (is (equal others (fixture-processes fixture)) "~A: the panes changed" label)
     (is (eq :running (libtmux:program-state owner))))
+  (signals libtmux:program-replaced (libtmux:program-pane owner))
   (libtmux:terminate-program owner :signal :kill)
   ;; Once the pane is gone the owner closes.
   (when (eq :running (libtmux:program-state owner))
-    (fixture-ok fixture "kill-pane" "-t" (libtmux:id (libtmux:program-pane owner)))
+    (fixture-ok fixture "kill-pane" "-t" (slot-value owner 'libtmux.internal::id))
     (libtmux:close-program owner)
     (is (eq :closed (libtmux:program-state owner)))))
 
@@ -676,6 +677,33 @@ so a program whose output a test asserts holds on until the test has seen it."
              (when (eq owned ends-with-its-terminal)
                (libtmux.internal::poll-owned (list (list :process process :input)) 10))
              (check-pane-is-refused fixture owner label))))))
+
+(test (owned-program-pane-once-replaced-stays-so :suite program-actors-integration)
+  ;; The second process repeats the program's command, from a hook, and the program
+  ;; has ended. While it runs, its process ID gives it away. Once it has exited,
+  ;; tmux 3.8 shows nothing that tells it from the program.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let* ((started (format nil "~Astarted" (namestring (fixture-directory fixture))))
+             (owner (libtmux:start-program
+                     client
+                     (list "/bin/sh" "-c"
+                           "mkdir \"$0\" && { echo ready; exec sleep 1000; }; read -r _; exit 3"
+                           started)))
+             (process (slot-value owner 'libtmux.internal::process))
+             (pane (libtmux:id (libtmux:program-pane owner))))
+        (release-until-ready fixture owner)
+        (respawn-from-a-hook fixture pane)
+        (await-pane-row fixture pane "0||pid")
+        (libtmux.internal::poll-owned (list (list :process process :input)) 10)
+        (signals libtmux:program-replaced (libtmux:wait-program owner :timeout 5))
+        (fixture-ok fixture "send-keys" "-t" pane "Enter")
+        (await-pane-row fixture pane
+                        (if (libtmux.internal::version-at-least-p
+                             (libtmux:tmux-version client) "3.8")
+                            "1|3|"
+                            "1|3|pid"))
+        (check-pane-is-refused fixture owner "replaced before, and exited since")))))
 
 (test (owned-program-output-belongs-to-the-exit :suite program-actors-integration)
   ;; The same command runs again, from a hook, between the read of the exit and the
