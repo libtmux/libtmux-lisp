@@ -688,8 +688,9 @@ Full program (ASDF loading, entry point):
   until the hook ends, at most five minutes, and a thread of the Lisp process
   reads what it prints. The Lisp process can exit meanwhile, and the client then
   still runs until the hook ends. What remains is a hook that takes longer than
-  five minutes, and a client that somebody else kills. The client's other
-  operations, such as `kill-pane`, `fetch-snapshot` and the first
+  five minutes, a client that is killed because it has printed nothing half a
+  second after the call ended, and one that somebody else kills. The client's
+  other operations, such as `kill-pane`, `fetch-snapshot` and the first
   `program-pane`, still stop their `tmux` client at their deadline.
 - A pane or window that a hook opens in the program's session, such as
   `split-window` in `after-new-session`, is another actor's. It stays after
