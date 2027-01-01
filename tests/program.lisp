@@ -904,6 +904,56 @@ so a program whose output a test asserts holds on until the test has seen it."
                  (is (eq :closed (libtmux:program-state owner)))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
+(test (owned-program-row-that-tmux-cut-lacks-its-end :suite program-listings-integration)
+  ;; The slow part outlasts the time that tmux gives a format from 3.7. What it
+  ;; then leaves empty or unchanged looks whole, except for the end of the row.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((program (make-instance 'libtmux:program :client client :name "owner")))
+        (flet ((row (fields)
+                 (libtmux.internal::first-program-row
+                  program
+                  (make-instance
+                   'libtmux:command-outcome
+                   :stdout (libtmux.internal::encode-utf8
+                            (apply #'fixture-ok fixture
+                                   (libtmux.internal::receipt-command
+                                    (libtmux.internal::program-reply-format program fields))))))))
+          (is (equal '("1" "$0") (row "1|#{S:#{session_id}}")))
+          (is (null (row (format nil "1|#{=1:~V@{~A~:*~}}" 300 "#{s/x/y/:#{R:x,9000}}")))))))))
+
+(test (owned-program-start-records-its-process-again-after-a-cut
+       :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-guard-transport)))
+        (setf (slot-value client 'libtmux::transport) transport
+              (cut-command transport) "respawn-pane"
+              ;; The first of the list's records then ends like one that tmux cut.
+              (cut-guard transport) "#{?#{l:1},|,}"
+              (cut-remaining transport) 1)
+        (is (eql 7 (libtmux:result-exit-status
+                    (libtmux:run-program client '("/bin/sh" "-c" "exit 7")))))
+        (is (= 0 (cut-remaining transport)))
+        (is (= 1 (cut-sent transport)))))))
+
+(test (owned-program-start-cut-after-its-program-ran-removes-the-pane
+       :suite program-listings-integration)
+  ;; The start never learns which process it created. Its removal does.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'edited-reply-transport))
+            (token (libtmux:make-cancellation-token)))
+        (setf (slot-value client 'libtmux::transport) transport
+              (edit transport) (lambda (step text)
+                                 (cond ((string= step "respawn-pane")
+                                        (libtmux:cancel token)
+                                        (cut-row step text))
+                                       (t text))))
+        (signals libtmux:command-cancelled
+          (libtmux:start-program client '("/bin/sleep" "1000") :cancel-token token)))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
 (test (owned-program-steps-that-tmux-cut-keep-the-clients-captures
        :suite program-listings-integration)
   ;; A cut check of the server, or a cut row that names it, says nothing about it.

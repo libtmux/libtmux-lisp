@@ -81,29 +81,48 @@ LIBTMUX:PROGRAM-REPLACED."))
 (defun call-with-program-lock (program function)
   (call-with-lock (slot-value program 'lock) function))
 
+(defparameter *program-row-end* "#{?#{l:1},|,}"
+  "Prints the bar that ends a row, if tmux still has time to expand it.
+Once its time is up, tmux prints nothing for what a format nests. So this bar
+says that everything before it is whole.")
+
 (defun program-reply-format (program format)
-  "Return the tmux format that prints FORMAT as a line READ-PROGRAM-REPLIES finds.
-The owner's mark starts it. No hook can guess that, as it could the session's name."
-  (format nil "~A|~A|" (slot-value program 'mark) format))
+  "Return the tmux format that prints FORMAT as a row MAP-PROGRAM-ROWS finds.
+The owner's mark starts it. That is no secret: tmux tells a user's hook the
+arguments of the command it follows."
+  (format nil "~A|~A~A" (slot-value program 'mark) format *program-row-end*))
 
 (defun program-start-record (program pid)
-  "Return the tmux format for the record of a pane that runs its command as PID.
-The reply format ends it, so a record that tmux cut off is not taken for whole."
+  "Return the tmux format for the record of a pane that runs its command as PID."
   (format nil "#{pane_start_command} ~A" (program-reply-format program pid)))
 
-(defun read-program-replies (program text)
-  "Return the fields of each line in TEXT that PROGRAM-REPLY-FORMAT printed.
-Lines from a user's hook surround them. The second value is true when tmux cut
-one of them off, which then lacks its last bar."
-  (let* ((prefix (format nil "~A|" (slot-value program 'mark))) (start (length prefix))
-         (replies nil) (cut nil))
-    (dolist (line (uiop:split-string text :separator '(#\Newline))
-                  (values (nreverse replies) cut))
-      (when (uiop:string-prefix-p prefix line)
-        (let ((end (1- (length line))))
-          (if (and (<= start end) (char= #\| (char line end)))
-              (push (uiop:split-string (subseq line start end) :separator "|") replies)
-              (setf cut t)))))))
+(defun map-program-rows (function program octets)
+  "Call FUNCTION with each row in OCTETS that PROGRAM-REPLY-FORMAT printed.
+Its arguments are the row's fields and the position after the row. The fields are
+NIL for a row that tmux cut. Such a row lacks its last bar, or is an empty line
+when tmux gave it up before its first character. Other lines are a user's hook's,
+in any encoding."
+  (loop with prefix = (format nil "~A|" (slot-value program 'mark))
+        for start = 0 then (1+ end)
+        for end = (position 10 octets :start start)
+        while end
+        do (let* ((line (map 'string #'code-char (subseq octets start end)))
+                  (first (length prefix)) (last (1- (length line))))
+             (cond ((string= line "") (funcall function nil (1+ end)))
+                   ((not (uiop:string-prefix-p prefix line)))
+                   ((and (<= first last) (char= #\| (char line last)))
+                    (funcall function (uiop:split-string (subseq line first last) :separator "|")
+                             (1+ end)))
+                   (t (funcall function nil (1+ end)))))))
+
+(defun first-program-row (program outcome)
+  "Return the fields of the row OUTCOME's command printed and the position after it.
+The fields are NIL when tmux cut that row. A command prints before the hooks of a
+user's that follow it. So a row that a hook repeats for another pane comes later,
+and is never an answer."
+  (map-program-rows (lambda (fields end) (return-from first-program-row (values fields end)))
+                    program (slot-value outcome 'libtmux::stdout))
+  nil)
 
 (define-condition program-reply-cut (libtmux:decoding-error) ()
   (:documentation "Tmux did not finish a reply or a check that a step asked for.
@@ -196,14 +215,22 @@ Every daemon numbers its panes from zero, so another one can have the same ID."
          (error 'libtmux:stale-target
                 :message "The client now reaches another tmux daemon than the program's"))))
 
+(defun option-name-cut-p (outcome)
+  "True when tmux refused to set an option because its time was up.
+It expands the option's name as well, and then finds an empty one."
+  (let ((errors (slot-value outcome 'libtmux::stderr)))
+    (some (lambda (message) (search (encode-utf8 (format nil "~A~%" message)) errors))
+          '("ambiguous option: " "invalid option: "))))
+
 (defun receipt-cut-p (outcome)
   "True when tmux exited by itself but its receipt for a command is not whole.
 It can have run the command, or refused it. Tmux cuts a receipt at its time
-limit and exits 0. On a busy machine the library can also fail to read a reply
-to its end in the time it allows after the exit."
+limit and exits 0. It can also cut an option's name, which ends the command list.
+On a busy machine the library can also fail to read a reply to its end in the
+time it allows after the exit."
   (case (libtmux:outcome-reason outcome)
     ((:missing-dispatch-receipt :missing-completion-receipt)
-     (eql 0 (libtmux:outcome-exit-code outcome)))
+     (or (eql 0 (libtmux:outcome-exit-code outcome)) (option-name-cut-p outcome)))
     (:post-exit-drain (and (libtmux:outcome-exit-code outcome) t))))
 
 (defun perform-uncertain-command (client arguments options)
@@ -240,41 +267,44 @@ receipt signals PROGRAM-REPLY-CUT, so ARGUMENTS must do no harm a second time."
           (loop for word in (append *program-placeholder* (list (slot-value program 'mark)))
                 collect (if (find #\Space word) (format nil "\"~A\"" word) word))))
 
+(defun program-placeholder-expression (program)
+  "Return the tmux format that is true in a pane that runs PROGRAM's placeholder."
+  (format-equal "pane_start_command" (program-placeholder-command program)))
+
 (defun find-program-pane (program limits)
   "Learn the ID of the pane PROGRAM's start created, when no reply named it.
 Return true, or NIL when that pane is gone. Only its whole start command, which
 ends in the owner's mark, identifies it: a hook can put the session's name in
 the command of a pane of its own. A session that is still there without that
 pane holds what other actors started, a respawn of the pane included."
-  (let ((text (outcome-text
-               (perform-for-program
-                program limits
-                (list "list-panes" "-a" "-F"
-                      (program-reply-format
-                       program
-                       (format nil "#{pane_id}|#{?~A,1,0}|#{?~A,1,0}"
-                               (format-equal "pane_start_command"
-                                             (program-placeholder-command program))
-                               (format-equal "session_name" (slot-value program 'name)))))))))
-    (multiple-value-bind (rows cut) (read-program-replies program text)
-      ;; A row that tmux gave up before its first character is an empty line.
-      (when (or cut (search #(#\Newline #\Newline) (format nil "~%~A" text))
-                (notevery (lambda (row)
-                            (and (= 3 (length row))
-                                 (subsetp (rest row) '("0" "1") :test #'string=)))
-                          rows))
-        (error 'program-reply-cut :message "Tmux did not finish its list of panes"))
-      (let ((ids (remove-duplicates (loop for (id own) in rows
-                                          when (string= own "1") collect id)
-                                    :test #'string=)))
-        (when (rest ids)
-          (error 'libtmux:stale-target
-                 :message "More than one pane holds the placeholder of the program's start"))
-        (when (and (null ids) (find "1" rows :key #'third :test #'string=))
-          (error 'libtmux:program-replaced
-                 :program program :client (slot-value program 'client)
-                 :message "The session of the program's start no longer holds its placeholder"))
-        (and ids (setf (slot-value program 'id) (first ids)) t)))))
+  (let ((rows nil))
+    (map-program-rows
+     (lambda (row end)
+       (declare (ignore end))
+       (unless (and (= 3 (length row)) (subsetp (rest row) '("0" "1") :test #'string=))
+         (error 'program-reply-cut :message "Tmux did not finish its list of panes"))
+       (push row rows))
+     program
+     (slot-value (perform-for-program
+                  program limits
+                  (list "list-panes" "-a" "-F"
+                        (program-reply-format
+                         program
+                         (format nil "#{pane_id}|#{?~A,1,0}|#{?~A,1,0}"
+                                 (program-placeholder-expression program)
+                                 (format-equal "session_name" (slot-value program 'name))))))
+                 'libtmux::stdout))
+    (let ((ids (remove-duplicates (loop for (id own) in rows
+                                        when (string= own "1") collect id)
+                                  :test #'string=)))
+      (when (rest ids)
+        (error 'libtmux:stale-target
+               :message "More than one pane holds the placeholder of the program's start"))
+      (when (and (null ids) (find "1" rows :key #'third :test #'string=))
+        (error 'libtmux:program-replaced
+               :program program :client (slot-value program 'client)
+               :message "The session of the program's start no longer holds its placeholder"))
+      (and ids (setf (slot-value program 'id) (first ids)) t))))
 
 (defun program-read-deadline (program)
   "Return the deadline of one read during a wait: the client's own timeout.
@@ -292,6 +322,7 @@ client its daemon witness, and with it every capture the client has handed out."
 
 (defun program-owned-expression (program reaped)
   "Return the tmux format that is true while PROGRAM's pane is still its own.
+Until the program's process is known, that is a pane with the placeholder.
 A respawn with another command changes what the start recorded. Through tmux 3.7
 a pane also prints the ID of the process it last started. From 3.8 it prints
 none once its terminal is closed, whoever ran there; a respawn then shows by the
@@ -301,17 +332,16 @@ exactly when REAPED says the process has gone."
   (let ((pid (slot-value program 'pid)) (marked (slot-value program 'marked)))
     (format-conjunction
      (append
-      ;; A bare constant is not true in a tmux conditional.
-      '("1")
       (when marked (list (format nil "#{==:#{~A},}" *program-respawn-mark*)))
-      (when pid
-        (list (format-equal *program-start-record* (program-start-record program pid))
-              "#{!=:#{pane_tty},}"
-              (if marked
-                  (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
-                  (format-equal "pane_pid" pid))
-              (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
-                      reaped)))))))
+      (if (null pid)
+          (list (program-placeholder-expression program))
+          (list (format-equal *program-start-record* (program-start-record program pid))
+                "#{!=:#{pane_tty},}"
+                (if marked
+                    (format nil "#{||:~A,#{==:#{pane_pid},}}" (format-equal "pane_pid" pid))
+                    (format-equal "pane_pid" pid))
+                (format nil "#{~:[==~;!=~]:#{pane_dead_status}#{pane_dead_signal},}"
+                        reaped)))))))
 
 (defun call-with-owned-pane (program function)
   "Call FUNCTION with a format that tells whether the pane is PROGRAM's own.
@@ -347,18 +377,17 @@ Signals PROGRAM-PANE-GONE when tmux says that there is no such pane. A check
 that tmux did not finish expands to nothing and says neither. DISPLAY-MESSAGE
 takes a percent sign for a time, so FORMAT cannot hold the pane's ID."
   (let* ((id (slot-value program 'id))
-         (fields (first (read-program-replies
-                         program
-                         (outcome-text
-                          (perform-for-program
-                           program limits
-                           (list "if-shell" "-F" "-t" id
-                                 (format nil "#{?~A,,1}" (format-equal "pane_id" id))
-                                 (tmux-command-text
-                                  (receipt-command (program-reply-format program "gone")))
-                                 (tmux-command-text
-                                  (list "display-message" "-p" "-t" id
-                                        (program-reply-format program format))))))))))
+         (fields (first-program-row
+                  program
+                  (perform-for-program
+                   program limits
+                   (list "if-shell" "-F" "-t" id
+                         (format nil "#{?~A,,1}" (format-equal "pane_id" id))
+                         (tmux-command-text
+                          (receipt-command (program-reply-format program "gone")))
+                         (tmux-command-text
+                          (list "display-message" "-p" "-t" id
+                                (program-reply-format program format))))))))
     (when (equal fields '("gone"))
       (error 'program-pane-gone :client (slot-value program 'client)
                                 :message "The program's pane is gone"))
@@ -472,6 +501,12 @@ Waits up to SECONDS for that exit."
          (when fd (close-descriptor fd))))
      (when state (setf (slot-value program 'state) state)))))
 
+(defun adopt-program-process (program pid)
+  "Make PID, which tmux recorded as it started the process, PROGRAM's own."
+  (setf (slot-value program 'pid) pid
+        (slot-value program 'process)
+        (program-process-descriptor pid (slot-value program 'daemon-pid))))
+
 (defun remove-program-pane (program deadline output-limit)
   "Remove PROGRAM's pane and nothing else; return once it is gone."
   (let ((limits (step-limits nil deadline output-limit)))
@@ -483,6 +518,10 @@ Waits up to SECONDS for that exit."
             (slot-value program 'client) pause deadline
             (lambda ()
               (when (or (slot-value program 'id) (find-program-pane program limits))
+                ;; A start that ended early may not have learned its process.
+                (unless (slot-value program 'pid)
+                  (let ((pid (read-spawned-process program limits)))
+                    (when pid (adopt-program-process program pid))))
                 (perform-on-program-pane
                  program limits (list "kill-pane" "-t" (slot-value program 'id))))))
          (program-pane-gone () nil))))))
@@ -552,18 +591,27 @@ The mark that its first command leaves tells a start whose reply was cut that
 the list ran; see READ-SPAWNED-PROCESS. Tmux runs no hook of a user's after a
 respawn, so the record that follows it is of this process, and the PID printed
 next comes from that. From 3.8 a hook set after the program's own respawn marks
-the pane at the next one."
-  (append (list (list "set-option" "-p" "-t" id *program-start-mark* "1")
-                (append (list "respawn-pane" "-t" id "-k")
-                        (creation-options cwd environment argv nil t nil))
-                (list "set-option" "-p" "-F" "-t" id *program-start-record*
-                      (program-start-record program "#{pane_pid}"))
-                (list "display-message" "-p" "-t" id
-                      (program-reply-format program (program-recorded-pid program))))
-          (when (slot-value program 'marked)
-            (list (list "set-hook" "-p" "-t" id "pane-created"
-                        (tmux-command-text (list "set-option" "-p" "-t" id
-                                                 *program-respawn-mark* "1")))))))
+the pane at the next one. Nothing can make up for a record or a hook that tmux
+cut, since another actor can then have respawned the pane. So the list itself
+writes the record again until it is whole, three times at most, and sets the hook
+twice. IF-SHELL keeps a failure of theirs from ending the list."
+  (let ((record (tmux-command-text
+                 (list "set-option" "-p" "-F" "-t" id *program-start-record*
+                       (program-start-record program "#{pane_pid}"))))
+        (whole (format nil "#{?#{m:*~A|*|,#{~A}},1,}"
+                       (slot-value program 'mark) *program-start-record*))
+        (hook (tmux-command-text
+               (list "set-hook" "-p" "-t" id "pane-created"
+                     (tmux-command-text (list "set-option" "-p" "-t" id
+                                              *program-respawn-mark* "1"))))))
+    (append (list (list "set-option" "-p" "-t" id *program-start-mark* "1")
+                  (append (list "respawn-pane" "-t" id "-k")
+                          (creation-options cwd environment argv nil t nil)))
+            (loop repeat 3 collect (list "if-shell" "-F" "-t" id whole "" record))
+            (list (list "display-message" "-p" "-t" id
+                        (program-reply-format program (program-recorded-pid program))))
+            (when (slot-value program 'marked)
+              (loop repeat 2 collect (list "if-shell" "-F" "-t" id "1" hook))))))
 
 (defun check-spawn-envelope (program witness argv cwd environment)
   "Signal INVALID-ARGUMENT unless the commands that start ARGV fit tmux's limit.
@@ -596,26 +644,22 @@ Tmux gives the program the PATH of the client that asks for it, above any other.
          (*command-path* (environment-path environment)))
     (handler-case
         (process-id
-         (first (first (read-program-replies
-                        program
-                        (outcome-text
-                         (perform-for-program
-                          program limits (first commands) :then (rest commands)
-                          :preconditions (list (program-pane-precondition
-                                                id (program-owned-expression program t)))
-                          :uncertain t))))))
+         (first (first-program-row
+                 program
+                 (perform-for-program
+                  program limits (first commands) :then (rest commands)
+                  :preconditions (list (program-pane-precondition
+                                        id (program-owned-expression program t)))
+                  :uncertain t))))
       (dispatch-precondition-failed () nil))))
 
 (defun read-spawned-process (program limits)
   "Return the ID of the process the start recorded, or NIL when it ran none yet."
-  (let* ((fields (read-program-fields
-                  program limits
-                  (format nil "#{?#{==:#{~A},1},1,0}|~A"
-                          *program-start-mark* (program-recorded-pid program))))
-         (started (first fields)))
-    (cond ((string= started "0") nil)
-          ((string/= started "1")
-           (error 'program-reply-cut :message "Tmux did not say whether the program started"))
+  (let ((fields (read-program-fields
+                 program limits
+                 (format nil "#{?#{==:#{~A},1},1,0}|~A"
+                         *program-start-mark* (program-recorded-pid program)))))
+    (cond ((string= (first fields) "0") nil)
           ((and (null (cddr fields)) (process-id (second fields))))
           (t (error 'libtmux:decoding-error
                     :message "Tmux did not record the program's process ID")))))
@@ -646,7 +690,7 @@ Return the outcome. A reply that tmux cut leaves the ID unknown."
              (admit-program program client witness argv cwd environment)))
          (outcome (perform-uncertain-command (slot-value program 'client) creation
                                              (funcall limits)))
-         (id (first (first (read-program-replies program (outcome-text outcome))))))
+         (id (first (first-program-row program outcome))))
     (when (and id (< 1 (length id)) (char= #\% (char id 0)) (process-id (subseq id 1)))
       (setf (slot-value program 'id) id))
     outcome))
@@ -716,14 +760,13 @@ deadline keeps its own type."
                               (perform-on-program-pane
                                program limits (option "remain-on-exit" "on")
                                (list (option "remain-on-exit-format" ""))))))
-               (let ((pid (loop thereis (repeating
-                                         (lambda ()
-                                           (spawn-program program argv cwd environment limits)))
-                                thereis (repeating
-                                         (lambda () (read-spawned-process program limits))))))
-                 (setf (slot-value program 'pid) pid
-                       (slot-value program 'process)
-                       (program-process-descriptor pid (slot-value program 'daemon-pid)))))
+               (adopt-program-process
+                program
+                (loop thereis (repeating
+                               (lambda () (spawn-program program argv cwd environment limits)))
+                      thereis (repeating (lambda () (read-spawned-process program limits)))
+                      ;; It did not run. That was no cut check if this signals.
+                      do (repeating (lambda () (program-status program limits))))))
              (refused-p (condition)
                (and (not created) (typep condition 'libtmux:libtmux-error)
                     (let ((outcome (libtmux:error-outcome condition)))

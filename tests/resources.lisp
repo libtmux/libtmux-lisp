@@ -308,30 +308,44 @@
   (signals libtmux:invalid-argument
     (libtmux.internal::capability-minimum-version :unknown)))
 
+(test program-receipt-is-cut-with-the-name-of-an-option
+  (flet ((cut-p (reason code message)
+           (libtmux.internal::receipt-cut-p
+            (make-instance 'libtmux:command-outcome
+                           :reason reason :exit-code code
+                           :stderr (libtmux.internal::encode-utf8 (format nil "~A~%" message))))))
+    (is (cut-p :missing-completion-receipt 1 "ambiguous option: "))
+    (is (cut-p :missing-completion-receipt 0 ""))
+    (is (not (cut-p :missing-completion-receipt 1 "ambiguous option: pane")))
+    (is (not (cut-p :missing-completion-receipt 1 "create pane failed")))))
+
 (test program-reply-rows-decode-status-and-signal
   (let* ((program (make-instance 'libtmux:program :client nil :name "owner"))
          (mark (slot-value program 'libtmux.internal::mark)))
     (flet ((decode (&rest lines)
-             (multiple-value-list
-              (libtmux.internal::parse-program-status
-               (first (libtmux.internal::read-program-replies
-                       program (format nil "~{~A~%~}" lines))))))
+             (butlast
+              (multiple-value-list
+               (libtmux.internal::parse-program-status
+                (libtmux.internal::first-program-row
+                 program
+                 (make-instance 'libtmux:command-outcome
+                                :stdout (libtmux.internal::encode-utf8
+                                         (format nil "~{~A~%~}" lines))))))))
            (row (fields) (format nil "~A|~A" mark fields)))
-      (is (equal '(nil nil nil t) (decode (row "0|||1|"))))
-      (is (equal '(t 7 nil nil) (decode (row "1|7||0|"))))
-      (is (equal '(t nil 15 t) (decode (row "1||15|1|"))))
+      (is (equal '(nil nil nil) (decode (row "0|||1|"))))
+      (is (equal '(t 7 nil) (decode (row "1|7||0|"))))
+      (is (equal '(t nil 15) (decode (row "1||15|1|"))))
       ;; Tmux prints a name where the platform lists signal names; the result
       ;; is the number either way.
-      (is (equal '(t nil 15 t) (decode (row "1||TERM|1|"))))
-      (is (equal '(t nil 9 t) (decode (row "1||kill|1|"))))
+      (is (equal '(t nil 15) (decode (row "1||TERM|1|"))))
+      (is (equal '(t nil 9) (decode (row "1||kill|1|"))))
       (signals libtmux:decoding-error (decode (row "1||NOSUCH|1|")))
       ;; The terminal can close before tmux has the status.
-      (is (equal '(t nil nil t) (decode (row "1|||1|"))))
-      ;; A user's hook can print around the row, and knows the session's name.
-      (is (equal '(t 7 nil t) (decode "0|||1|" "owner|0|||1|" (row "1|7||1|") "noise")))
-      ;; Tmux can cut a row off and still succeed, also right after the mark.
-      (dolist (cut '("1|7||1" "1|7||" "1|7" "1|" ""))
-        (signals libtmux:decoding-error (decode (row cut))))
-      (dolist (cut '("1|7||1" ""))
-        (is (equal '(nil t) (multiple-value-list
-                             (libtmux.internal::read-program-replies program (row cut)))))))))
+      (is (equal '(t nil nil) (decode (row "1|||1|"))))
+      ;; A user's hook can print around the row, and repeat the mark after it.
+      (is (equal '(t 7 nil)
+                 (decode "0|||1|" "owner|0|||1|" (row "1|7||1|") (row "0|||1|") "noise")))
+      ;; Tmux can cut a row off and still succeed, also right after the mark
+      ;; or before it. What a hook printed for another pane is no answer then.
+      (dolist (cut (list (row "1|7||1") (row "1|7|") (row "1") (row "") ""))
+        (signals libtmux:decoding-error (decode cut (row "0|||1|")))))))

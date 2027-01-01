@@ -27,13 +27,14 @@
                                             ("program-integration" . :program-integration)
                                             ("program-actors-integration" . :program-actors-integration)
                                             ("program-listings-integration" . :program-listings-integration)
+                                            ("program-hooks-integration" . :program-hooks-integration)
                                             ("configuration-integration" . :configuration-integration)
                                             ("workspace" . :workspace)
                                             ("integration" . :integration)) :test #'string=))
                       (error "Unknown test suite: ~A" argument)))
                 arguments)))
   (unless suites
-    (error "Expected unit, query, regex, json, scripts, control, transport-integration, control-integration, program-integration, program-actors-integration, program-listings-integration, configuration-integration, workspace-integration, workspace-inspection-integration, workspace-writer-integration, workspace-apply-integration, workspace-publication-integration, workspace-apply-race-integration, workspace-public-integration, workspace or integration"))
+    (error "Expected unit, query, regex, json, scripts, control, transport-integration, control-integration, program-integration, program-actors-integration, program-listings-integration, program-hooks-integration, configuration-integration, workspace-integration, workspace-inspection-integration, workspace-writer-integration, workspace-apply-integration, workspace-publication-integration, workspace-apply-race-integration, workspace-public-integration, workspace or integration"))
   (dolist (suite suites)
     (asdf:load-system (ecase suite
                         (:unit "libtmux/tests")
@@ -44,7 +45,8 @@
                         (:control "libtmux/tests/control")
                         (:workspace "libtmux/tests/workspace")
                         ((:transport-integration :integration :control-integration :program-integration
-                          :program-actors-integration :program-listings-integration :configuration-integration
+                          :program-actors-integration :program-listings-integration :program-hooks-integration
+                          :configuration-integration
                           :workspace-integration :workspace-inspection-integration
                           :workspace-writer-integration :workspace-apply-integration
                           :workspace-publication-integration :workspace-apply-race-integration

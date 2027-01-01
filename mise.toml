@@ -103,6 +103,7 @@ bash -euo pipefail -c '
     "sbcl --script tools/test.lisp program-integration"
     "sbcl --script tools/test.lisp program-actors-integration"
     "sbcl --script tools/test.lisp program-listings-integration"
+    "sbcl --script tools/test.lisp program-hooks-integration"
     "sbcl --script scripts/examples/tests/example-cleanup.lisp"
   )
   run_group() {
