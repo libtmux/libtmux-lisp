@@ -1043,6 +1043,33 @@ so a program whose output a test asserts holds on until the test has seen it."
               (is (eq :closed (libtmux:program-state owner)))))))
       (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
 
+(test (owned-program-start-names-the-session-whose-pane-was-respawned
+       :suite program-listings-integration)
+  ;; The hook respawns the placeholder's pane before the start knows its ID.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'edited-reply-transport)))
+        (setf (slot-value client 'libtmux::transport) transport
+              (slot-value client 'libtmux::timeout) 10
+              (edit transport) (first-of-each-step #'cut-row))
+        (fixture-ok fixture "set-hook" "-g" "after-new-session" "respawn-pane -k '/bin/cat'")
+        (handler-case (progn (libtmux:start-program client '("/bin/sleep" "1000"))
+                             (fail "The start returned"))
+          (libtmux:libtmux-error (condition)
+            (is (typep condition 'libtmux:program-start-failed)
+                "The start signalled ~S: ~A" (type-of condition) condition)
+            (is (= 2 (length (fixture-processes fixture))))
+            (when (typep condition 'libtmux:program-start-failed)
+              (let* ((owner (libtmux:error-program condition))
+                     (name (slot-value owner 'libtmux.internal::name)))
+                (is (typep (libtmux:error-cause condition) 'libtmux:program-replaced))
+                (is (search name (libtmux:error-message condition)))
+                (signals libtmux:program-cleanup-failed (libtmux:close-program owner))
+                (fixture-ok fixture "kill-session" "-t" (format nil "=~A" name))
+                (libtmux:close-program owner)
+                (is (eq :closed (libtmux:program-state owner))))))))
+      (is (equal (format nil "fixture %0~%") (fixture-panes fixture))))))
+
 (test (owned-program-start-cut-after-its-creation-removes-the-session
        :suite program-listings-integration)
   (with-tmux-fixture (fixture)

@@ -243,20 +243,25 @@ receipt signals PROGRAM-REPLY-CUT, so ARGUMENTS must do no harm a second time."
   "Learn the ID of the pane PROGRAM's start created, when no reply named it.
 Return true, or NIL when that pane is gone. Only its whole start command, which
 ends in the owner's mark, identifies it: a hook can put the session's name in
-the command of a pane of its own."
+the command of a pane of its own. A session that is still there without that
+pane holds what other actors started, a respawn of the pane included."
   (let ((text (outcome-text
                (perform-for-program
                 program limits
                 (list "list-panes" "-a" "-F"
                       (program-reply-format
                        program
-                       (format nil "#{pane_id}|#{?~A,1,0}"
+                       (format nil "#{pane_id}|#{?~A,1,0}|#{?~A,1,0}"
                                (format-equal "pane_start_command"
-                                             (program-placeholder-command program)))))))))
+                                             (program-placeholder-command program))
+                               (format-equal "session_name" (slot-value program 'name)))))))))
     (multiple-value-bind (rows cut) (read-program-replies program text)
       ;; A row that tmux gave up before its first character is an empty line.
       (when (or cut (search #(#\Newline #\Newline) (format nil "~%~A" text))
-                (notevery (lambda (row) (member (second row) '("0" "1") :test #'equal)) rows))
+                (notevery (lambda (row)
+                            (and (= 3 (length row))
+                                 (subsetp (rest row) '("0" "1") :test #'string=)))
+                          rows))
         (error 'program-reply-cut :message "Tmux did not finish its list of panes"))
       (let ((ids (remove-duplicates (loop for (id own) in rows
                                           when (string= own "1") collect id)
@@ -264,6 +269,10 @@ the command of a pane of its own."
         (when (rest ids)
           (error 'libtmux:stale-target
                  :message "More than one pane holds the placeholder of the program's start"))
+        (when (and (null ids) (find "1" rows :key #'third :test #'string=))
+          (error 'libtmux:program-replaced
+                 :program program :client (slot-value program 'client)
+                 :message "The session of the program's start no longer holds its placeholder"))
         (and ids (setf (slot-value program 'id) (first ids)) t)))))
 
 (defun program-read-deadline (program)
