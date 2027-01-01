@@ -734,8 +734,10 @@ so a program whose output a test asserts holds on until the test has seen it."
                        (reverse (changes transport))))
             (unless owner
               (setf owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
-            (let ((result (cutting "The wait" (lambda () (libtmux:wait-program owner)))))
-              (is (and result (eql 7 (libtmux:result-exit-status result)))))
+            (is (eql 7 (cutting "The wait"
+                                (lambda ()
+                                  (libtmux:result-exit-status
+                                   (libtmux:wait-program owner))))))
             (cutting "The close" (lambda () (libtmux:close-program owner)))
             (is (equal '("kill-pane") (changes transport)))
             (is (eq :closed (libtmux:program-state owner)))))
@@ -815,8 +817,11 @@ so a program whose output a test asserts holds on until the test has seen it."
           (let* ((token (libtmux:make-cancellation-token))
                  (thread (sb-thread:make-thread
                           (lambda () (sleep 1/2) (libtmux:cancel token)))))
-            (signals libtmux:command-cancelled
-              (libtmux:wait-program owner :cancel-token token :timeout 25))
+            (handler-case (progn (libtmux:wait-program owner :cancel-token token :timeout 25)
+                                 (fail "The cancelled wait returned"))
+              (libtmux:libtmux-error (condition)
+                (is (typep condition 'libtmux:command-cancelled)
+                    "The cancelled wait signalled ~S" (type-of condition))))
             (sb-thread:join-thread thread))
           (setf (cut-p transport) (constantly nil))
           (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
