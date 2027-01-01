@@ -636,10 +636,11 @@ Full program (ASDF loading, entry point):
 - From tmux 3.7 the server
   [cuts a reply short after 100 milliseconds](https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125),
   which a machine under heavy load reaches often. The client lists the server
-  before each step. An owned program reads a listing that does not decode again
-  until the call's `:timeout`, and sends no command that changes something
-  twice. After that the call signals `deadline-exceeded` with the
-  `decoding-error` as its cause. The client's other operations signal
+  before each step, and tmux checks the pane before it runs the command. An
+  owned program repeats a listing that does not decode and a check that tmux
+  did not finish until the call's `:timeout`, and runs no command that changes
+  something twice. After that the call signals `deadline-exceeded`, with the
+  last `decoding-error` as its cause. The client's other operations signal
   `decoding-error` at once.
 - The removal after a failed start or run has a time limit of its own, the
   client's timeout. When it fails too, the message names the `libtmux-program-`

@@ -122,6 +122,38 @@ reaches its limit. CHANGES names each command sent that changes something."))
                             (subseq bytes 0 (floor (length bytes) 2)) '(10))))))
     outcome))
 
+(defclass cut-guard-transport (libtmux.internal::subprocess-transport)
+  ((command :initform nil :accessor cut-command)
+   (guard :initform nil :accessor cut-guard)
+   (remaining :initform 0 :accessor cut-remaining)
+   (sent :initform 0 :accessor cut-sent))
+  (:documentation "Runs real tmux and makes it refuse REMAINING dispatches of COMMAND.
+A guard that tmux does not finish within its time limit expands to nothing. This
+makes the text GUARD in the dispatch do so. SENT counts the dispatches."))
+
+(defmethod libtmux.internal::execute-command :around
+    ((transport cut-guard-transport) argv &rest options &key &allow-other-keys)
+  (with-slots (command guard remaining sent) transport
+    (if (and command (find "if-shell" argv :test #'equal)
+             (find-if (lambda (argument) (search command argument)) argv))
+        (progn
+          (incf sent)
+          (apply #'call-next-method transport
+                 (if (plusp remaining)
+                     (progn
+                       (decf remaining)
+                       (map 'vector
+                            (lambda (argument)
+                              (let ((at (search guard argument)))
+                                (if at
+                                    (concatenate 'string (subseq argument 0 at)
+                                                 (subseq argument (+ at (length guard))))
+                                    argument)))
+                            argv))
+                     argv)
+                 options))
+        (call-next-method))))
+
 (defun cut-first (count)
   "Return a CUT-P that cuts the next COUNT listings."
   (lambda () (and (plusp count) (decf count) t)))
@@ -741,6 +773,38 @@ so a program whose output a test asserts holds on until the test has seen it."
             (cutting "The close" (lambda () (libtmux:close-program owner)))
             (is (equal '("kill-pane") (changes transport)))
             (is (eq :closed (libtmux:program-state owner)))))
+        (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
+
+(test (owned-program-asks-again-after-a-cut-guard :suite program-listings-integration)
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((transport (make-instance 'cut-guard-transport)) (owner nil))
+        (setf (slot-value client 'libtmux::transport) transport)
+        (flet ((cutting (step command guard function)
+                 (setf (cut-command transport) command (cut-guard transport) guard
+                       (cut-remaining transport) 3 (cut-sent transport) 0)
+                 (unwind-protect
+                      (handler-case (funcall function)
+                        (libtmux:libtmux-error (condition)
+                          (fail "~A signalled ~S: ~A" step (type-of condition) condition)
+                          nil))
+                   (is (= 0 (cut-remaining transport)) "~A: ~D refusals were left" step
+                       (cut-remaining transport))
+                   (setf (cut-command transport) nil (cut-remaining transport) 0))))
+          ;; The pane's ID is the guard of every command that names the pane.
+          (setf owner (cutting "The start" "respawn-pane" "#{==:#{pane_id},%1}"
+                               (lambda ()
+                                 (libtmux:start-program client '("/bin/sh" "-c" "exit 7")))))
+          (is (= 4 (cut-sent transport)))
+          (unless owner
+            (setf owner (libtmux:start-program client '("/bin/sh" "-c" "exit 7"))))
+          ;; The chosen 1 of a cut ownership check is empty.
+          (is (eql 7 (cutting "The wait" "capture-pane" ",1,0}"
+                              (lambda ()
+                                (libtmux:result-exit-status (libtmux:wait-program owner))))))
+          (cutting "The close" "kill-pane" ",1,0}"
+                   (lambda () (libtmux:close-program owner)))
+          (is (eq :closed (libtmux:program-state owner))))
         (is (equal (format nil "fixture %0~%") (fixture-panes fixture)))))))
 
 (test (owned-program-start-cut-after-its-creation-removes-the-session

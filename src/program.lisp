@@ -87,7 +87,8 @@ Lines from a user's hook surround it. One that tmux cut off lacks its last bar."
                                       :separator "|"))))
 
 (define-condition program-reply-cut (libtmux:decoding-error) ()
-  (:documentation "Tmux did not finish a reply that a read of the pane asked for."))
+  (:documentation "Tmux did not finish a reply or a check that a step asked for.
+Nothing was sent after it."))
 
 (defun parse-program-status (fields)
   "Decode the FIELDS of *PROGRAM-STATUS-FORMAT* and an owned flag as four values.
@@ -119,7 +120,8 @@ signal names, and that name is looked up here."
 
 (defun read-cut-p (condition)
   "True when CONDITION is a read that did not decode, with no command sent since.
-That is a listing the client takes before a command, or a status reply."
+That is a listing the client takes before a command, a status reply, or a check
+of the pane that refused its command."
   (and (typep condition 'libtmux:decoding-error)
        (or (typep condition 'program-reply-cut) (preflight-failed-p condition))))
 
@@ -183,17 +185,20 @@ now reaches another one signals STALE-TARGET."
          program (lambda () (setf (slot-value program 'pane) pane)))
         t))))
 
-(defun call-with-current-program (program token deadline output-limit function)
-  "Call FUNCTION with step options; after a stale capture, refresh and retry once.
+(defun call-with-current-program (program token deadline output-limit function
+                                  &optional (gone #'error))
+  "Call FUNCTION with step options; after a stale capture, refresh and repeat.
 A client that lost its daemon witness, as after an interrupted read, starts a
-new generation and refuses every earlier capture. Nothing was dispatched then,
-and REFRESH-PROGRAM still finds what this owner created."
+new generation and refuses every earlier capture. Tmux also refuses a pane's
+command when it could not finish the check of the pane's ID in time. Nothing was
+dispatched then. Only a fresh capture without the pane shows that it is gone;
+GONE is then called with the STALE-TARGET. The steps themselves end at DEADLINE."
   (flet ((options () (program-options token deadline output-limit)))
-    (handler-case (funcall function (options))
-      (libtmux:stale-target (condition)
-        (if (refresh-program program (options))
-            (funcall function (options))
-            (error condition))))))
+    (loop
+      (handler-case (return (funcall function (options)))
+        (libtmux:stale-target (condition)
+          (unless (refresh-program program (options))
+            (return (funcall gone condition))))))))
 
 (defun program-read-deadline (program)
   "Return the deadline of one read during a wait: the client's own timeout.
@@ -286,19 +291,28 @@ signals STALE-TARGET like any other pane that is gone."
                                    :targets (list pane) options))))))
                 (and (fourth row) row)))))))))))
 
-(defun call-with-program-process (program function)
+(defun call-with-program-process (program options function)
   "Call FUNCTION; tmux refuses its one dispatch if the pane holds another process.
-The check runs in tmux with the command, so no respawn fits between them."
-  (call-with-owned-pane
-   program
-   (lambda (owned)
-     (handler-case
-         (let ((*dispatch-preconditions*
-                 (append (coerce *dispatch-preconditions* 'list)
-                         (list (list (physical-target (slot-value program 'pane) :pane)
-                                     owned)))))
-           (funcall function))
-       (dispatch-precondition-failed () nil)))))
+The check runs in tmux with the command, so no respawn fits between them. Tmux
+refuses as well when it could not finish the check in time. PROGRAM-STATUS, read
+with the step's OPTIONS, tells the two apart: it signals PROGRAM-REPLACED itself."
+  (handler-case
+      (call-with-owned-pane
+       program
+       (lambda (owned)
+         (handler-case
+             (let ((*dispatch-preconditions*
+                     (append (coerce *dispatch-preconditions* 'list)
+                             (list (list (physical-target (slot-value program 'pane) :pane)
+                                         owned)))))
+               (funcall function))
+           (dispatch-precondition-failed () nil))))
+    (libtmux:program-replaced ()
+      (destructuring-bind (&key cancel-token timeout output-limit) options
+        (program-status program cancel-token (+ (monotonic-seconds) timeout) output-limit))
+      (error 'program-reply-cut
+             :client (slot-value program 'client)
+             :message "Tmux did not finish the check of the program's pane"))))
 
 (defun record-program-cleanup-failure (program condition)
   (call-with-program-lock
@@ -377,7 +391,7 @@ Waits up to SECONDS for that exit."
               (flet ((options () (program-options nil deadline output-limit))
                      (remove-pane (options)
                        (call-with-program-process
-                        program
+                        program options
                         (lambda ()
                           (apply #'libtmux:kill-pane client
                                  (slot-value program 'pane) options)))))
@@ -389,12 +403,9 @@ Waits up to SECONDS for that exit."
                     (lambda ()
                       (when (or (slot-value program 'pane)
                                 (refresh-program program (options)))
-                        (handler-case (remove-pane (options))
-                          ;; A refused capture says nothing about the pane. Only
-                          ;; a fresh capture without it shows that it is gone.
-                          (libtmux:stale-target ()
-                            (when (refresh-program program (options))
-                              (remove-pane (options))))))))))))
+                        (call-with-current-program
+                         program nil deadline output-limit #'remove-pane
+                         (constantly nil)))))))))
           (error (condition)
             ;; A daemon that exited meanwhile left nothing to remove.
             (unless (program-daemon-gone-p program)
@@ -430,7 +441,7 @@ is reported through the cleanup condition, which carries both."
                                 :resource program :cause primary
                                 :client (slot-value program 'client)
                                 :message (format nil "The run failed and its pane, started in ~
-                                                      session ~A, remains: ~A"
+                                                      session ~A, was not removed: ~A"
                                                  (slot-value program 'name) primary))))
                      (error primary)))))
            (setf settled t)
@@ -529,7 +540,7 @@ that process's even when it exits at once or another actor respawns the pane."
                (error 'libtmux:program-start-failed
                       :program program :cause condition :client client
                       :message (format nil "Cannot start the program~:[; its pane, started in ~
-                                            session ~A, remains~;~*~]: ~A"
+                                            session ~A, was not removed~;~*~]: ~A"
                                        (eq :closed (libtmux:program-state program))
                                        (slot-value program 'name) condition)))
              (dispatched-p (condition)
@@ -653,7 +664,7 @@ DEADLINE and TOKEN end the wait between reads; see PROGRAM-READ-DEADLINE."
             program nil (program-read-deadline program) output-limit
             (lambda (options)
               (call-with-program-process
-               program
+               program options
                (lambda ()
                  (apply #'libtmux:capture-pane-bytes
                         (slot-value program 'client) (slot-value program 'pane)
@@ -878,8 +889,9 @@ TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
 I/O. Each step first lists the server. From 3.7 tmux cuts a reply short after
 100 milliseconds, and a listing that does not decode is read again until
 TIMEOUT; DEADLINE-EXCEEDED then has its DECODING-ERROR as ERROR-CAUSE. No step
-that changes something is sent twice. Arguments are checked before any effect, and so is the size of the tmux
-command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
+that changes something is sent twice. Arguments are checked before any effect,
+and so is the size of the tmux command that carries ARGV, CWD and ENVIRONMENT:
+one over 16,000 bytes with its
 quoting signals INVALID-ARGUMENT and creates nothing.
 A program that cannot be executed is a result with an exit status, not an error
 here: 127 when a one-element ARGV names no file and 126 when that file cannot

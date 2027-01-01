@@ -2428,8 +2428,9 @@ TIMEOUT is one deadline for these steps, and OUTPUT-LIMIT bounds each step's
 I/O. Each step first lists the server. From 3.7 tmux cuts a reply short after
 100 milliseconds, and a listing that does not decode is read again until
 TIMEOUT; DEADLINE-EXCEEDED then has its DECODING-ERROR as ERROR-CAUSE. No step
-that changes something is sent twice. Arguments are checked before any effect, and so is the size of the tmux
-command that carries ARGV, CWD and ENVIRONMENT: one over 16,000 bytes with its
+that changes something is sent twice. Arguments are checked before any effect,
+and so is the size of the tmux command that carries ARGV, CWD and ENVIRONMENT:
+one over 16,000 bytes with its
 quoting signals INVALID-ARGUMENT and creates nothing.
 A program that cannot be executed is a result with an exit status, not an error
 here: 127 when a one-element ARGV names no file and 126 when that file cannot
