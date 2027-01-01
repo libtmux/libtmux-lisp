@@ -18,10 +18,13 @@ status and messages a hook left.")
   "Return how long a tmux client may run on once CLIENT's call stops waiting, or NIL.
 A hook of the user's can hold up the client after the command itself. Tmux 3.5 to
 3.7 exits, and ends every session, when that hook then prints for a client that
-was killed. Five minutes outlast the hooks that people wait for."
+was killed. Five minutes outlast the hooks that people wait for. A call that waits
+only for *CHILD-PATIENCE* seconds leaves its client on every tmux."
   (let ((witness (slot-value client 'libtmux::witness)))
-    (and *hooks-tolerated*
-         (not (and witness (version-at-least-p (server-witness-version witness) "3.8")))
+    (and (or *child-patience*
+             (and *hooks-tolerated*
+                  (not (and witness
+                            (version-at-least-p (server-witness-version witness) "3.8")))))
          300)))
 
 (define-condition dispatch-precondition-failed (libtmux:stale-target) ()

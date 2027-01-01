@@ -38,8 +38,9 @@ Before tmux 3.8 its server exits at that moment if the client that waited is gon
           (is (probe-file entered))
           (is (not (probe-file ended)))
           (is (eq :closed (libtmux:program-state owner)))
+          ;; The client was left to run on, and ends with the hook.
+          (is (not (await-left-children 1/20)))
           (check-server-outlives-hook fixture ended "close"))
-        ;; The client that was left behind ends with the hook.
         (is (await-left-children))))))
 
 (test owned-program-start-left-during-a-hook-ends-neither-server-nor-session

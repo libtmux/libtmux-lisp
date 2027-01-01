@@ -85,9 +85,9 @@
     `:history-lines` asked for. A pane that another client pipes stays until
     tmux has passed on all output, or until the wait's deadline is near.
   - Hooks of the user's that fail or print do not fail a call, and a close does
-    not wait for a slow one. On a tmux older than 3.8, which exits when such a
-    hook prints for a client that was killed, a call that ends early leaves its
-    `tmux` client running until the hook ends, at most five minutes.
+    not wait for a slow one: it leaves its `tmux` client running until the hook
+    ends, at most five minutes. On a tmux older than 3.8, which exits when such a
+    hook prints for a client that was killed, every call that ends early does so.
   - A step names one pane and lists no other, so what other clients change does
     not disturb it. One that tmux cut short under load is repeated until the
     call's deadline, and the program is started once. A start that cannot prove

@@ -683,16 +683,17 @@ Full program (ASDF loading, entry point):
 - tmux makes a client wait for the hooks of its command, such as a
   `run-shell` in `after-kill-pane`. A slow one holds up each step of a start or
   a wait. A close asks after one second, and again after longer ones, whether
-  the pane is gone, and returns once it is.
+  the pane is gone, and returns once it is. The `tmux` client that it no longer
+  waits for runs on until the hook ends, at most five minutes, and a thread of
+  the Lisp process reads what it prints. The Lisp process can exit meanwhile,
+  and the client then still runs until the hook ends.
 - tmux 3.7 exits, and ends every session, when such a hook prints or fails after
-  the client that waits for it was killed. So on a tmux older than 3.8, when a
-  call on an owned program stops waiting for a `tmux` client, that client runs on
-  until the hook ends, at most five minutes, and a thread of the Lisp process
-  reads what it prints. The Lisp process can exit meanwhile, and the client then
-  still runs until the hook ends. What remains is a hook that takes longer than
-  five minutes, a client that is killed because it has printed nothing half a
-  second after the call ended, and one that somebody else kills. The client's
-  other operations, such as `kill-pane`, `fetch-snapshot` and the first
+  the client that waits for it was killed. So on a tmux older than 3.8 a start,
+  a wait or a run that ends early leaves its client running in the same way.
+  What remains is a hook that takes longer than five minutes, a client that one
+  of these calls kills because it has printed nothing half a second after the
+  call ended, and a client that somebody else kills. The client's other
+  operations, such as `kill-pane`, `fetch-snapshot` and the first
   `program-pane`, still stop their `tmux` client at their deadline.
 - A pane or window that a hook opens in the program's session, such as
   `split-window` in `after-new-session`, is another actor's. It stays after

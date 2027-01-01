@@ -524,35 +524,34 @@ Waits up to SECONDS for that exit."
 (defun remove-program-pane (program deadline output-limit)
   "Remove PROGRAM's pane and nothing else; return once it is gone.
 A hook of the user's can hold up the client long after tmux removed the pane. So
-each attempt gets half of the time that is left, at first a second of it, and the
-next one sees what became of the pane."
+an attempt waits for half of the time that is left, at first for a second of it,
+and the next one sees what became of the pane. The client is never stopped: what
+it may still do is what this is to do."
   (let ((limits (step-limits nil deadline output-limit)) (patience 1))
-    (flet ((attempt-limits ()
-             (list :timeout (min patience (max 0 (/ (- deadline (monotonic-seconds)) 2)))
-                   :output-limit output-limit)))
-      (call-with-pause
-       nil
-       (lambda (pause)
-         (handler-case
-             (call-repeating-steps
-              (slot-value program 'client) pause deadline
-              (lambda ()
-                (when (or (slot-value program 'id) (find-program-pane program limits))
-                  ;; A start that ended early may not have learned its process.
-                  (unless (slot-value program 'pid)
-                    (let ((pid (read-spawned-process program limits)))
-                      (when pid (adopt-program-process program pid))))
-                  (handler-case
+    (call-with-pause
+     nil
+     (lambda (pause)
+       (handler-case
+           (call-repeating-steps
+            (slot-value program 'client) pause deadline
+            (lambda ()
+              (when (or (slot-value program 'id) (find-program-pane program limits))
+                ;; A start that ended early may not have learned its process.
+                (unless (slot-value program 'pid)
+                  (let ((pid (read-spawned-process program limits)))
+                    (when pid (adopt-program-process program pid))))
+                (handler-case
+                    (let ((*child-patience*
+                            (min patience (max 0 (/ (- deadline (monotonic-seconds)) 2)))))
                       (perform-on-program-pane
-                       program #'attempt-limits
-                       (list "kill-pane" "-t" (slot-value program 'id)))
-                    (libtmux:deadline-exceeded (condition)
-                      (setf patience (* 2 patience))
-                      (error 'program-reply-cut
-                             :client (slot-value program 'client) :cause condition
-                             :outcome (libtmux:error-outcome condition)
-                             :message "Tmux did not confirm in time that it removed the pane"))))))
-           (program-pane-gone () nil)))))))
+                       program limits (list "kill-pane" "-t" (slot-value program 'id))))
+                  (libtmux:deadline-exceeded (condition)
+                    (setf patience (* 2 patience))
+                    (error 'program-reply-cut
+                           :client (slot-value program 'client) :cause condition
+                           :outcome (libtmux:error-outcome condition)
+                           :message "Tmux did not confirm in time that it removed the pane"))))))
+         (program-pane-gone () nil))))))
 
 (defun close-owned-program (program timeout)
   (unless (eq :closed (libtmux:program-state program))
