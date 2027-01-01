@@ -633,6 +633,14 @@ Full program (ASDF loading, entry point):
   program still runs and the pane has no terminal, because the second process
   closed it or, on tmux 3.8 but not from 3.8a, `respawn-pane -E` emptied the
   pane; `close-program` then removes the pane.
+- From tmux 3.7 the server
+  [cuts a reply short after 100 milliseconds](https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125),
+  which a machine under heavy load reaches often. The client reads the server
+  before each step, and a cut reply signals `decoding-error`, which is not
+  retried. A start can then fail before or after its session exists, a wait
+  can be called again, and a close signals `program-cleanup-failed` with the
+  owner still open. `run-program` can signal that after the program has ended;
+  pass the condition's `error-program` to `close-program`.
 - A hook of the user's that fails or prints does not fail an owned program:
   the step is done once tmux has run it, although tmux then exits 1. Text that
   an `after-capture-pane` hook prints ends up in `result-output`.
