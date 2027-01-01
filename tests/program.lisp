@@ -1617,6 +1617,14 @@ so a program whose output a test asserts holds on until the test has seen it."
                     (libtmux:run-program client (list program)
                                          :environment '(("libtmux.name" . "5"))))))))))
 
+(test owned-program-of-one-word-can-hold-an-equals-sign
+  ;; The env command that runs one word takes such a word for a variable.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((program (write-script fixture "name=value" (format nil "#!/bin/sh~%exit 5~%"))))
+        (is (eql 5 (libtmux:result-exit-status
+                    (libtmux:run-program client (list program)))))))))
+
 (test owned-program-start-keeps-the-callers-own-error
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
