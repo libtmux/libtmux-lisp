@@ -13,6 +13,11 @@
    "exec {gate}<&-; exec -- \"$@\" {status}>&-; result=$?; "
    "printf 'exec-failed:%s\\n' \"$result\" >&\"$status\"; exit \"$result\""))
 
+(defvar *left-child-seconds* nil
+  "NIL, or how long a child may run on after its caller has stopped waiting.
+Such a child is not signalled. A thread reads what it prints until it ends. The
+command's own effect must be safe to come after the caller has gone on.")
+
 (defun byte-buffer ()
   (make-array 4096 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
 
@@ -103,14 +108,22 @@ size guarantee. This validates data, not executable trust."
 
 (defun stop-job (job reason)
   (unless (process-job-final-at job)
-    (let ((now (monotonic-seconds)))
+    (let ((now (monotonic-seconds)) (grace (if *left-child-seconds* 0.5 0.05)))
       (setf (process-job-reason job) (or (process-job-reason job) reason)
-            (process-job-kill-at job) (+ now 0.05)
-            (process-job-final-at job) (+ now 0.5)))
+            (process-job-kill-at job) (+ now grace)
+            (process-job-final-at job) (+ now grace 0.45)))
     (close-job-input job)
     (when (process-job-gate job) (close-descriptor (shiftf (process-job-gate job) nil)))
     (when (process-job-dummy job) (close-descriptor (shiftf (process-job-dummy job) nil)))
-    (signal-job-group job sb-posix:sigterm)))
+    (unless *left-child-seconds* (signal-job-group job sb-posix:sigterm))))
+
+(defun job-may-be-left-p (job)
+  "True when JOB's child can run on by itself: it has begun to answer.
+One that has printed nothing may not have sent its command yet, and would then do
+it at a moment the caller no longer expects."
+  (and *left-child-seconds* (process-job-released job) (process-job-pidfd job)
+       (not (process-job-terminal job)) (not (process-job-killed job))
+       (plusp (process-job-total job))))
 
 (defun unlink-if-present (path)
   (handler-case (sb-posix:unlink path)
@@ -315,6 +328,7 @@ POLL-DEADLINE wakes the owner without treating that soft timer as process failur
            (signal-job-group job sb-posix:sigkill)
            (setf (process-job-killed job) t))
          (when (and (process-job-terminal job) (not (job-reads-open-p job))) (return))
+         (when (and (process-job-reason job) (job-may-be-left-p job)) (return))
          (when (and (process-job-final-at job) (>= now (process-job-final-at job)))
            (error 'libtmux:cleanup-failed :message "Process cleanup exceeded its bound"))
          (let* ((entries
@@ -402,6 +416,56 @@ POLL-DEADLINE wakes the owner without treating that soft timer as process failur
         (progn (when *operation-client* (retain-cleanup-job *operation-client* job)) nil)
         t)))
 
+(defun leave-job (job)
+  "Give JOB's child to a thread that drops what it prints until it ends.
+A child still there after *LEFT-CHILD-SECONDS* is ended like any other."
+  (let ((rest (copy-process-job job)) (wake (eventfd-open 0 #o2000000)))
+    (when (minusp wake) (return-from leave-job (cleanup-job job)))
+    (when (process-job-wake job)
+      (if (process-job-registered job)
+          (retire-token (process-job-token job) (process-job-wake job))
+          (close-descriptor (process-job-wake job))))
+    (setf (process-job-token rest) (libtmux:make-cancellation-token)
+          (process-job-wake rest) wake
+          (process-job-registered rest) nil
+          (process-job-deadline rest) (+ (monotonic-seconds) *left-child-seconds*)
+          (process-job-poll-deadline rest) nil
+          (process-job-cap rest) most-positive-fixnum
+          (process-job-buffers rest) (vector (byte-buffer) (byte-buffer))
+          (process-job-scratch rest) (make-array 65536 :element-type '(unsigned-byte 8))
+          (process-job-reason rest) nil
+          (process-job-kill-at rest) nil
+          (process-job-final-at rest) nil)
+    (flet ((forget-output (job)
+             (map nil (lambda (buffer) (setf (fill-pointer buffer) 0))
+                  (process-job-buffers job))))
+      (handler-case
+          (sb-thread:make-thread
+           (lambda ()
+             ;; When the Lisp process exits, it ends its threads and waits for
+             ;; them. A thread takes over the signals its parent held back, and
+             ;; could not be ended then. No UNWIND-PROTECT, so that the child
+             ;; still runs on.
+             (sb-unix::unblock-deferrable-signals)
+             (handler-case (supervise-job rest :before-step #'forget-output)
+               (error () nil))
+             (cleanup-job rest))
+           :name "libtmux left child")
+        (error () (cleanup-job rest))))))
+
+(defun retire-job (job)
+  "Clean up after JOB, whichever way its caller left it."
+  (if (null *left-child-seconds*)
+      (cleanup-job job)
+      (call-uninterrupted
+       (lambda ()
+         (when (and (process-job-released job) (process-job-pidfd job)
+                    (not (process-job-terminal job)) (not (process-job-final-at job)))
+           ;; An interrupt ended the wait. See whether the child answers in time.
+           (handler-case (progn (stop-job job :abandoned) (supervise-job job))
+             (error () nil)))
+         (if (job-may-be-left-p job) (leave-job job) (cleanup-job job))))))
+
 (defun process-job-outcome (job &optional primary)
   (let ((outcome
           (make-outcome
@@ -455,7 +519,7 @@ cwd; NIL inherits it. Neither option changes the Lisp process environment/cwd."
                      (t (ensure-process-platform)
                         (when (acquire-job job) (supervise-job job))))
              (error (condition) (setf primary condition)))
-        (cleanup-job job))
+        (retire-job job))
       (let ((outcome (process-job-outcome job primary)))
         (when (or primary (process-job-cleanup-failures job))
           (error 'libtmux:command-failed :outcome outcome
