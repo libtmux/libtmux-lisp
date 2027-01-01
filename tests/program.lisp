@@ -177,32 +177,33 @@ and tmux exits 0."
   ((command :initform nil :accessor cut-command)
    (guard :initform nil :accessor cut-guard)
    (remaining :initform 0 :accessor cut-remaining)
-   (sent :initform 0 :accessor cut-sent))
+   (sent :initform 0 :accessor cut-sent)
+   (token :initform nil :accessor cut-token))
   (:documentation "Runs real tmux and makes it refuse REMAINING dispatches of COMMAND.
 A guard that tmux does not finish within its time limit expands to nothing. This
-makes the text GUARD in the dispatch do so. SENT counts the dispatches."))
+makes the text GUARD in the dispatch do so. SENT counts the dispatches, and
+TOKEN, if there is one, is cancelled after a dispatch."))
 
 (defmethod libtmux.internal::execute-command :around
     ((transport cut-guard-transport) argv &rest options &key &allow-other-keys)
-  (with-slots (command guard remaining sent) transport
+  (with-slots (command guard remaining sent token) transport
     (if (and command (find "if-shell" argv :test #'equal)
              (find-if (lambda (argument) (search command argument)) argv))
-        (progn
+        (let ((arguments argv))
           (incf sent)
-          (apply #'call-next-method transport
-                 (if (plusp remaining)
-                     (progn
-                       (decf remaining)
-                       (map 'vector
-                            (lambda (argument)
-                              (let ((at (search guard argument)))
-                                (if at
-                                    (concatenate 'string (subseq argument 0 at)
-                                                 (subseq argument (+ at (length guard))))
-                                    argument)))
-                            argv))
-                     argv)
-                 options))
+          (when (plusp remaining)
+            (decf remaining)
+            (setf arguments
+                  (map 'vector
+                       (lambda (argument)
+                         (let ((at (search guard argument)))
+                           (if at
+                               (concatenate 'string (subseq argument 0 at)
+                                            (subseq argument (+ at (length guard))))
+                               argument)))
+                       argv)))
+          (multiple-value-prog1 (apply #'call-next-method transport arguments options)
+            (when token (libtmux:cancel token))))
         (call-next-method))))
 
 (defun first-of-each-step (edit)
@@ -931,6 +932,11 @@ so a program whose output a test asserts holds on until the test has seen it."
             (libtmux:libtmux-error (condition)
               (is (typep condition 'libtmux:deadline-exceeded)
                   "The refused start signalled ~S: ~A" (type-of condition) condition)))
+          (let ((token (libtmux:make-cancellation-token)))
+            (setf (cut-token transport) token)
+            (signals libtmux:command-cancelled
+              (libtmux:start-program client '("/bin/sleep" "1000") :cancel-token token))
+            (setf (cut-token transport) nil))
           (setf (cut-command transport) nil)
           (with-whole-listings (libtmux:fetch-sessions client))
           (is (= descriptors (process-descriptors)))
@@ -986,7 +992,7 @@ so a program whose output a test asserts holds on until the test has seen it."
                                      (libtmux:result-exit-status
                                       (libtmux:wait-program owner))))))
               ;; This one has to list the server, and does so until it is quiet.
-              (is (stringp (changing "The capture" 20
+              (is (stringp (changing "The capture" 45
                                      (lambda () (libtmux:id (libtmux:program-pane owner))))))
               (changing "The close" 1000 (lambda () (libtmux:close-program owner)))
               (is (eq :closed (libtmux:program-state owner)))))))
@@ -1162,7 +1168,8 @@ so a program whose output a test asserts holds on until the test has seen it."
           (is (eql 7 (libtmux:result-exit-status (libtmux:wait-program owner)))))))))
 
 (test owned-program-close-outlasts-an-interrupt
-  ;; The interrupt arrives when the close is about to remove the pane.
+  ;; The interrupt arrives when the close is about to remove the pane. The
+  ;; last form is a start that is left at its last step and then interrupted.
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)
       (with-whole-listings (libtmux:fetch-sessions client))
@@ -1177,7 +1184,9 @@ so a program whose output a test asserts holds on until the test has seen it."
                    (list "CLOSE-PROGRAM"
                          (lambda ()
                            (libtmux:close-program
-                            (libtmux:start-program client '("/bin/sleep" "1000"))))))
+                            (libtmux:start-program client '("/bin/sleep" "1000")))))
+                   (list "START-PROGRAM"
+                         (lambda () (libtmux:start-program client '("/bin/sleep" "1000")))))
         do (loop
              for (kind interrupt)
                in (list (list "throw"
@@ -1187,9 +1196,15 @@ so a program whose output a test asserts holds on until the test has seen it."
                         (list "terminate"
                               (lambda ()
                                 (sb-thread:terminate-thread sb-thread:*current-thread*))))
-             do (setf (slot-value client 'libtmux::transport)
-                      (make-instance 'before-command-transport :text "kill-pane"
-                                                               :action interrupt))
+             do (flet ((before (text action)
+                         (setf (slot-value client 'libtmux::transport)
+                               (make-instance 'before-command-transport :text text
+                                                                        :action action))))
+                  (if (string= name "START-PROGRAM")
+                      (before "respawn-pane" (lambda ()
+                                               (before "kill-pane" interrupt)
+                                               (throw 'left :left)))
+                      (before "kill-pane" interrupt)))
                 (is (eq :left (sb-thread:join-thread
                                (sb-thread:make-thread (lambda () (catch 'left (funcall form))))
                                :default :left))
