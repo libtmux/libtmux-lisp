@@ -645,9 +645,9 @@ Full program (ASDF loading, entry point):
   `respawn-pane` does when it is given none, the second process is taken for
   the program when both have exited, and `wait-program` and `run-program` then
   return its exit status or signal. It is also taken for the program when the
-  program still runs and the pane has no terminal, because the second process
-  closed it or, on tmux 3.8 but not from 3.8a, `respawn-pane -E` emptied the
-  pane; `close-program` then removes the pane.
+  program still runs and the second process closed the pane's terminal;
+  `close-program` then removes the pane. On tmux 3.8, but not from 3.8a, it
+  also removes a pane that `respawn-pane -E` emptied in one of these ways.
 - From tmux 3.7 the server
   [cuts a reply short after 100 milliseconds](https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125),
   which a machine under heavy load reaches often. tmux also checks the daemon

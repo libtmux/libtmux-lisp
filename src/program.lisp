@@ -987,8 +987,9 @@ as respawn-pane in pane-died, and runs hooks late while one waits for a
 foreground run-shell. If such a respawn also keeps the program's command, as
 respawn-pane does when it is given none, the second process is taken for the
 program in two cases: both have exited, so WAIT-PROGRAM returns the second one's
-exit; or the program still runs and the pane has no terminal, because the second
-closed it or, on tmux 3.8 but not from 3.8a, respawn-pane -E emptied the pane.
+exit; or the program still runs and the second closed the pane's terminal, so
+CLOSE-PROGRAM removes the pane. On tmux 3.8, but not from 3.8a, CLOSE-PROGRAM
+also removes a pane that respawn-pane -E emptied in one of these ways.
 See also: ERROR-PROGRAM, WAIT-PROGRAM, CLOSE-PROGRAM, KILL-PANE."))
 
 (defun program-state (program)
