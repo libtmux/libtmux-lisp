@@ -669,8 +669,10 @@ Full program (ASDF loading, entry point):
   limit. An owned program repeats a step whose reply or check was cut until
   the call's `:timeout`, and starts its program once all the same. After that
   the call signals `deadline-exceeded`, with the last `decoding-error` or
-  `stale-target` as its cause. The client's other operations signal such a
-  condition at once.
+  `stale-target` as its cause. One thing is not repeated: tmux writes down the
+  program's process as part of the step that starts it, in up to three tries.
+  If it cuts all three, the start signals `program-start-failed`. The client's
+  other operations signal such a condition at once.
 - The removal after a failed start or run has a time limit of its own, the
   client's timeout. When tmux does not confirm it either, the message names the
   `libtmux-program-` session that may remain, and `error-program` gives the
@@ -704,9 +706,8 @@ Full program (ASDF loading, entry point):
   sweep only a daemon whose owned programs are all yours to end.
 - The end of a program's output can be missing when the program exits right
   after writing, on tmux 3.8 too. The exit status and signal are exact, apart
-  from the respawn by a hook described above. A
-  program whose last lines matter should stay alive until they are read, or
-  write them to a file.
+  from the respawn by a hook described above. A program whose last lines matter
+  should stay alive until they are read, or write them to a file.
 - Without a pipe, a background child that outlives the program does not hold up
   the wait, also while it keeps the terminal open and writes to it. What the
   child writes after the wait returned is not in the output.
