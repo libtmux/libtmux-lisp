@@ -1104,6 +1104,25 @@ so a program whose output a test asserts holds on until the test has seen it."
         (is (search "[from the daemon][a b;$HOME]"
                     (libtmux:result-output (libtmux:wait-program owner))))))))
 
+(defun write-script (fixture name text)
+  "Write TEXT to an executable file NAME in FIXTURE's directory; return its path."
+  (let ((file (concatenate 'string (namestring (fixture-directory fixture)) name)))
+    (with-open-file (stream (sb-ext:parse-native-namestring file) :direction :output)
+      (write-string text stream))
+    (sb-posix:chmod file #o700)
+    file))
+
+(test owned-program-of-one-word-keeps-every-variable
+  ;; A shell drops a variable with this name, so none may run before the program.
+  (with-tmux-fixture (fixture)
+    (with-owned-program-client (client fixture)
+      (let ((program (write-script
+                      fixture "owned-name"
+                      (format nil "#!/usr/bin/awk -f~%BEGIN { exit ENVIRON[\"libtmux.name\"] }~%"))))
+        (is (eql 5 (libtmux:result-exit-status
+                    (libtmux:run-program client (list program)
+                                         :environment '(("libtmux.name" . "5"))))))))))
+
 (test owned-program-wait-reports-a-daemon-that-exited
   (with-tmux-fixture (fixture)
     (with-owned-program-client (client fixture)

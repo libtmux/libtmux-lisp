@@ -39,6 +39,10 @@
 - Preserve partial and uncertain command outcomes in workspace CLI JSON errors,
   including nested causes, failed steps and raw diagnostic bytes.
 
+- Keep every environment variable of a command that is one word. It ran
+  through `/bin/sh`, which drops a name such as `a.b`; `/usr/bin/env` runs it
+  now. A word that holds an equals sign still takes the shell.
+
 ### Changed
 
 - Reduce nonempty capture acquisition from seven tmux launches to five, keeping
